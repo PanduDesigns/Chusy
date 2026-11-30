@@ -325,7 +325,7 @@ const cfg = { holidays: [{ id: "h1", date: "2026-11-11", name: "Festivo de prueb
 // ---------------------------------------------------------------- 6) entrega
 {
   const idx = read("index.html");
-  eq("index.html: los 14 <link> con el mismo ?v=N (≥ 88; la entrega actual lo fija en v89-orders-timeline-interactive.test.mjs)", new Set([...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => m[1])).size + ":" + (idx.match(/css\/[\w-]+\.css\?v=\d+/g) || []).length, "1:14");
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 88; la entrega actual lo fija en v89-orders-timeline-interactive.test.mjs)", new Set([...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => m[1])).size + ":" + (idx.match(/css\/[\w-]+\.css\?v=\d+/g) || []).length, "1:15");
   check("index.html: ningún <link> se ha quedado en una versión anterior a la 88", [...idx.matchAll(/\.css\?v=(\d+)/g)].every((m) => Number(m[1]) >= 88));
   check("package.json y package-lock.json: versión ≥ 88", parseInt(JSON.parse(read("package.json")).version, 10) >= 88 && parseInt(JSON.parse(read("package-lock.json")).version, 10) >= 88);
   const { RELEASES } = await import("../js/whats-new.js");

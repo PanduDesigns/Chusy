@@ -3,7 +3,10 @@
 //  2) todos los imports remotos son del SDK de Firebase y de UNA sola versión;
 //  3) css/styles.css solo contiene @import, y cada módulo css/NN-*.css se importa una vez y existe; index.html lleva un
 //     <link> por módulo, en el MISMO orden que styles.css y todos con el mismo ?v=N (= versión de package.json);
-//  4) toda ruta `assets/...` citada en js/ e index.html existe.
+//  4) toda ruta `assets/...` citada en js/ e index.html existe;
+//  5) (v97) los import() dinámicos relativos de js/ apuntan a un archivo que existe, y cada <link rel="modulepreload"> de index.html hacia
+//     el SDK de Firebase usa la MISMA URL (versión incluida) que un import real de js/ — si se sube el SDK y se olvida la pista, el navegador
+//     precargaría una versión que luego no usa — y existe el preconnect a www.gstatic.com.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -17,9 +20,14 @@ const rel = (f) => path.relative(root, f).split(path.sep).join("/");
 const jsFiles = walk(path.join(root, "js")).filter((f) => f.endsWith(".js"));
 const importRe = /(?:^|\n)\s*(?:import|export)\s+(?:[^"';]*?\sfrom\s+)?["']([^"']+)["']/g;
 const versions = new Set();
+const importedRemote = new Set();
+const dynamicRe = /\bimport\(\s*["']([^"']+)["']\s*\)/g;
 let relCount = 0, remoteCount = 0;
 for (const f of jsFiles) {
   const code = fs.readFileSync(f, "utf8");
+  for (const m of code.matchAll(dynamicRe)) {
+    if (m[1].startsWith(".") && !fs.existsSync(path.resolve(path.dirname(f), m[1]))) errors.push(`${rel(f)}: import() dinámico roto → ${m[1]}`);
+  }
   for (const m of code.matchAll(importRe)) {
     const spec = m[1];
     if (spec.startsWith(".")) {
@@ -27,6 +35,7 @@ for (const f of jsFiles) {
       if (!fs.existsSync(path.resolve(path.dirname(f), spec))) errors.push(`${rel(f)}: import relativo roto → ${spec}`);
     } else if (/^https?:\/\//.test(spec)) {
       remoteCount++;
+      importedRemote.add(spec);
       const v = spec.match(/^https:\/\/www\.gstatic\.com\/firebasejs\/([\d.]+)\/firebase-[a-z-]+\.js$/);
       if (!v) errors.push(`${rel(f)}: import remoto inesperado → ${spec}`); else versions.add(v[1]);
     } else errors.push(`${rel(f)}: import «${spec}» sin ruta relativa ni URL (Vite lo buscaría en node_modules)`);
@@ -63,6 +72,12 @@ for (const f of refFiles) {
     if (!fs.existsSync(path.join(root, m[1]))) errors.push(`${rel(f)}: ruta inexistente → ${m[1]}`);
   }
 }
+
+// --- 5 (v97): pistas de red hacia el SDK de Firebase
+for (const m of html.matchAll(/<link[^>]+rel="modulepreload"[^>]+href="(https:\/\/www\.gstatic\.com\/[^"]+)"/g)) {
+  if (!importedRemote.has(m[1])) errors.push(`index.html: modulepreload de ${m[1]}, que ningún módulo de js/ importa (¿versión del SDK distinta?)`);
+}
+if (!/<link[^>]+rel="preconnect"[^>]+href="https:\/\/www\.gstatic\.com"/.test(html)) errors.push("index.html: falta el preconnect a https://www.gstatic.com (de ahí sale el SDK de Firebase)");
 
 console.log(`js: ${jsFiles.length} módulos, ${relCount} imports relativos, ${remoteCount} remotos (Firebase ${[...versions].join(", ") || "—"})`);
 console.log(`css: ${imports.length} módulos importados por styles.css, ${linked.length} <link> en index.html`);

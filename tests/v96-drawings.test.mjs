@@ -427,11 +427,11 @@ const PM = await import("../js/components/project-properties-modal.js");
   check("CSS: .project-alert, .sidebar__item-alert, .drawing-table, .drawing-panel y .modal--drawings", [".project-alert {", ".sidebar__item-alert", ".drawing-table {", ".drawing-panel {", ".modal--drawings"].every((s) => css.includes(s)));
 
   const linkVersions = [...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => Number(m[1]));
-  eq("index.html: los 14 <link> a ?v=96", linkVersions.filter((v) => v === 96).length + ":" + linkVersions.length, "14:14");
-  check("package.json y package-lock.json: 96.0.0", JSON.parse(read("package.json")).version === "96.0.0" && JSON.parse(read("package-lock.json")).version === "96.0.0");
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 96; la entrega actual la fija v97-modernization.test.mjs)", new Set(linkVersions).size + ":" + linkVersions.length + ":" + (linkVersions[0] >= 96), "1:15:true");
+  check("package.json y package-lock.json: versión ≥ 96 y la misma", parseInt(JSON.parse(read("package.json")).version, 10) >= 96 && JSON.parse(read("package.json")).version === JSON.parse(read("package-lock.json")).version);
   const { RELEASES } = await import("../js/whats-new.js");
-  const r = RELEASES[0];
-  check("Novedades: la entrada de arriba es la 96, mayor que la 95, y habla de planos, prefijo, verificación y aviso", r.id === 96 && r.id > RELEASES.find((x) => x.id === 95).id && ["planos", "prefijo", "verific", "aviso"].every((w) => r.items.join(" ").toLowerCase().includes(w)), r && r.items);
+  const r = RELEASES.find((x) => x.id === 96); // v97: la de arriba ya es la 97 (la fija v97-modernization.test.mjs)
+  check("Novedades: existe la entrada 96, mayor que la 95, y habla de planos, prefijo, verificación y aviso", !!r && r.id === 96 && r.id > RELEASES.find((x) => x.id === 95).id && ["planos", "prefijo", "verific", "aviso"].every((w) => r.items.join(" ").toLowerCase().includes(w)), r && r.items);
   const readme = read("README.md");
   check("README: historial v95 → v96 y los archivos nuevos (drawings.js, drawings-table.js)", /v95 → v96 \(Chusy-96\.zip\)/.test(readme) && /drawings\.js/.test(readme) && /drawings-table\.js/.test(readme));
   check("README: sección 3.27 (v96) y el campo `drawings` en el modelo de datos", /### 3\.27 [^\n]*\(v96\)/.test(readme) && /`drawings`/.test(readme));

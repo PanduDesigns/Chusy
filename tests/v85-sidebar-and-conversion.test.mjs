@@ -367,7 +367,7 @@ const pp = await import("../js/project-properties.js");
 {
   const idx = read("index.html");
   const major = parseInt(JSON.parse(read("package.json")).version, 10);
-  check("package.json (≥ 85) y los 14 <link> CSS van a la par, ninguno con ?v=84", major >= 85 && (idx.match(new RegExp(`\\?v=${major}\\b`, "g")) || []).length === 14 && !/\?v=84/.test(idx));
+  check("package.json (≥ 85) y los 15 <link> CSS van a la par, ninguno con ?v=84", major >= 85 && (idx.match(new RegExp(`\\?v=${major}\\b`, "g")) || []).length === 15 && !/\?v=84/.test(idx));
   const wn = await import("../js/whats-new.js");
   const r = wn.RELEASES.find((x) => x.id === 85);
   check("Novedades: la v85 consta y habla de sector, icono/color, etapas y barra lateral", !!r && wn.RELEASES[0].id >= 85 && /sector/i.test(JSON.stringify(r)) && /icono/i.test(JSON.stringify(r)) && /etapas/i.test(JSON.stringify(r)) && /barra lateral/i.test(JSON.stringify(r)));

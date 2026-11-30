@@ -338,7 +338,7 @@ globalThis.__fb = { collections: {}, sets: [], hooks: {} };
 // ---------------------------------------------------------------- 6) entrega
 {
   const idx = read("index.html");
-  eq("index.html: los 14 <link> con el mismo ?v=N (≥ 87; la entrega actual lo fija en v88-orders-timeline.test.mjs)", new Set([...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => m[1])).size + ":" + (idx.match(/css\/[\w-]+\.css\?v=\d+/g) || []).length, "1:14");
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 87; la entrega actual lo fija en v88-orders-timeline.test.mjs)", new Set([...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => m[1])).size + ":" + (idx.match(/css\/[\w-]+\.css\?v=\d+/g) || []).length, "1:15");
   check("index.html: ningún <link> se ha quedado en una versión anterior a la 87", [...idx.matchAll(/\.css\?v=(\d+)/g)].every((m) => Number(m[1]) >= 87));
   check("package.json y package-lock.json: versión ≥ 87", parseInt(JSON.parse(read("package.json")).version, 10) >= 87 && parseInt(JSON.parse(read("package-lock.json")).version, 10) >= 87);
   const { RELEASES } = await import("../js/whats-new.js");

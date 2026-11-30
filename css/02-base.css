@@ -27,13 +27,27 @@ a { color: var(--color-signal-text); }
 .hidden { display: none !important; }
 ::selection { background: var(--color-signal-soft); color: var(--color-text-hi); }
 
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--color-line-bright); border-radius: 8px; }
+/* v97: barras de desplazamiento con la propiedad estándar scrollbar-color (se hereda a todo lo que scrollea) y con contraste
+   ≥ 3:1 contra el fondo (antes el pulgar era --color-line-bright, ~2:1, casi invisible). Literales por tema a propósito,
+   nada de reescopar variables: oscuro #6F777D sobre #17181A = 3,9:1; claro y clásico #7D848B sobre blanco = 3,7:1.
+   Los navegadores que aún no entienden scrollbar-color (Safari anterior a 26.2) conservan el aspecto de siempre con ::-webkit-scrollbar. */
+:root {
+  --scrollbar-thumb: #6F777D;
+  --scrollbar-track: transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+:root[data-theme="light"],
+:root[data-theme="classic"] { --scrollbar-thumb: #7D848B; }
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 8px; }
+}
 
+/* v97: sin border-radius forzado — el contorno ya sigue la forma de cada elemento (antes un botón redondo o una píldora se
+   cuadraban a 6px mientras tenían el foco). */
 :focus-visible {
   outline: 2px solid var(--color-signal-text);
   outline-offset: 2px;
-  border-radius: var(--radius-sm);
 }
 

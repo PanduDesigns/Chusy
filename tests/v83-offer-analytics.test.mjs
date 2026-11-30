@@ -327,7 +327,7 @@ eq("«Importar» escribe las 4 ofertas y cierra la ventana", [fb.sets.length, !!
 resetOfferFilters();
 
 // ---------------------------------------------------------------- 12) entrega: versión, CSS, README y novedades
-check("package.json y el ?v= de index.html van a la par (≥ 83, 14 enlaces CSS iguales)", (() => { const major = parseInt(JSON.parse(read("package.json")).version, 10); return major >= 83 && (read("index.html").match(new RegExp(`\\?v=${major}\\b`, "g")) || []).length === 14 && !/\?v=82/.test(read("index.html")); })());
+check("package.json y el ?v= de index.html van a la par (≥ 83, 15 enlaces CSS iguales)", (() => { const major = parseInt(JSON.parse(read("package.json")).version, 10); return major >= 83 && (read("index.html").match(new RegExp(`\\?v=${major}\\b`, "g")) || []).length === 15 && !/\?v=82/.test(read("index.html")); })());
 check("CSS: estilos del embudo (metrics) y de la ventana de importar (modals)", /\.offer-evolution/.test(read("css/12-metrics-notifications.css")) && /\.metrics-insight/.test(read("css/12-metrics-notifications.css")) && /\.offer-import__table/.test(read("css/07-modals.css")));
 const wn = await import("../js/whats-new.js");
 check("Novedades: la v83 consta y habla de filtros, comerciales, revisiones e importar", (() => { const r = wn.RELEASES.find((x) => x.id === 83); return !!r && wn.RELEASES[0].id >= 83 && /filtr/i.test(JSON.stringify(r)) && /revisiones/i.test(JSON.stringify(r)) && /import/i.test(JSON.stringify(r)); })());

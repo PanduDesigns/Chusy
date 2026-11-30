@@ -724,7 +724,7 @@ const sh = await import("../js/suggest-hygiene.js");
   const idx = read("index.html");
   // (la entrega actual la fija v94-viewer-speed-rim-columns.test.mjs: aquí basta con que sea ≥ 93 y esté bien puesta en los 14)
   const linkVersions = [...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => Number(m[1]));
-  eq("index.html: los 14 <link> con el mismo ?v=N (≥ 93)", new Set(linkVersions).size + ":" + linkVersions.length + ":" + (linkVersions[0] >= 93), "1:14:true");
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 93)", new Set(linkVersions).size + ":" + linkVersions.length + ":" + (linkVersions[0] >= 93), "1:15:true");
   check("js/app.js se mantiene sin query string", /src="js\/app\.js"/.test(idx));
   const pkgMajor = (f) => Number(String(JSON.parse(read(f)).version).split(".")[0]);
   check("package.json y package-lock.json: versión ≥ 93 y la misma", pkgMajor("package.json") >= 93 && pkgMajor("package.json") === pkgMajor("package-lock.json"));

@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Chusy · Martech Corporation</title>
+<meta name="description" content="Chusy — gestor de tareas del equipo de Martech Corporation">
+<meta name="theme-color" content="#17181A">
 <script>
   // Aplica el tema (claro/oscuro/clásico) ANTES del primer pintado, para no
   // dar un parpadeo del tema equivocado mientras carga el resto de la app.
@@ -16,30 +18,40 @@
     var cachedTheme = localStorage.getItem('chusy:theme');
     if (cachedTheme === 'light' || cachedTheme === 'classic') {
       document.documentElement.dataset.theme = cachedTheme;
+      // v97: y el color de la barra del navegador en móvil/tablet (mismos valores que BROWSER_CHROME_COLORS de js/theme.js)
+      document.querySelector('meta[name="theme-color"]').setAttribute('content', cachedTheme === 'light' ? '#FCFCFB' : '#FFFFFF');
     }
   } catch (e) {}
 </script>
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" vite-ignore>
 <link rel="apple-touch-icon" href="assets/favicon-180.png" vite-ignore>
 <meta name="color-scheme" content="dark">
+<!-- v97: el SDK de Firebase sale de www.gstatic.com y el navegador solo lo descubre al leer js/app.js (cascada: HTML → app.js → SDK). Estas pistas lo adelantan:
+     conexión abierta ya y los tres módulos que usa la app descargándose en paralelo con el resto. La versión (12.15.0) tiene que ser la MISMA que la de los
+     imports de js/ — scripts/check-integrity.mjs lo comprueba. -->
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.15.0/firebase-app.js" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.15.0/firebase-auth.js" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@600;700;900&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <!-- v82: un <link> por módulo CSS, EN ORDEN (el orden es la cascada) y cada uno con ?v=N: así el navegador invalida la caché de TODOS al publicar (un @import dentro de styles.css no puede llevar ?v=). Subir N en cada entrega, igual que package.json. css/styles.css queda como índice (mismo orden) y check-integrity.mjs comprueba que coincida. -->
-<link rel="stylesheet" href="css/01-variables.css?v=96">
-<link rel="stylesheet" href="css/02-base.css?v=96">
-<link rel="stylesheet" href="css/03-screens.css?v=96">
-<link rel="stylesheet" href="css/04-editor.css?v=96">
-<link rel="stylesheet" href="css/05-layout.css?v=96">
-<link rel="stylesheet" href="css/06-list-board.css?v=96">
-<link rel="stylesheet" href="css/07-modals.css?v=96">
-<link rel="stylesheet" href="css/08-calendar-timeline.css?v=96">
-<link rel="stylesheet" href="css/09-search-archive.css?v=96">
-<link rel="stylesheet" href="css/10-components.css?v=96">
-<link rel="stylesheet" href="css/11-responsive.css?v=96">
-<link rel="stylesheet" href="css/12-metrics-notifications.css?v=96">
-<link rel="stylesheet" href="css/13-admin-undo-trash.css?v=96">
-<link rel="stylesheet" href="css/14-drive-ids.css?v=96">
+<link rel="stylesheet" href="css/01-variables.css?v=97">
+<link rel="stylesheet" href="css/02-base.css?v=97">
+<link rel="stylesheet" href="css/03-screens.css?v=97">
+<link rel="stylesheet" href="css/04-editor.css?v=97">
+<link rel="stylesheet" href="css/05-layout.css?v=97">
+<link rel="stylesheet" href="css/06-list-board.css?v=97">
+<link rel="stylesheet" href="css/07-modals.css?v=97">
+<link rel="stylesheet" href="css/08-calendar-timeline.css?v=97">
+<link rel="stylesheet" href="css/09-search-archive.css?v=97">
+<link rel="stylesheet" href="css/10-components.css?v=97">
+<link rel="stylesheet" href="css/11-responsive.css?v=97">
+<link rel="stylesheet" href="css/12-metrics-notifications.css?v=97">
+<link rel="stylesheet" href="css/13-admin-undo-trash.css?v=97">
+<link rel="stylesheet" href="css/14-drive-ids.css?v=97">
+<link rel="stylesheet" href="css/15-modern.css?v=97">
 </head>
 <body>
 
@@ -49,7 +61,7 @@
      para no enseñar un parpadeo del formulario de login a quien ya tiene
      cuenta abierta en ese navegador. -->
 <div id="loading-screen" class="loading-screen">
-  <img src="assets/chusy-badge.png" alt="" class="loading-screen__logo" vite-ignore>
+  <img src="assets/chusy-badge.png" alt="" class="loading-screen__logo" fetchpriority="high" vite-ignore>
 </div>
 
 <!-- ============ AUTH SCREEN ============ -->

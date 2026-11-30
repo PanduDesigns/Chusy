@@ -84,7 +84,7 @@ const ps = read("assets/convertir-step/convertir-step.ps1");
 // ---------------------------------------------------------------- 5) entrega
 {
   const idx = read("index.html");
-  eq("index.html: los 14 <link> con el mismo ?v=N (≥ 91; la entrega actual la fija v92-conversion-automatica.test.mjs)", new Set([...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => m[1])).size + ":" + (idx.match(/css\/[\w-]+\.css\?v=\d+/g) || []).length, "1:14");
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 91; la entrega actual la fija v92-conversion-automatica.test.mjs)", new Set([...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => m[1])).size + ":" + (idx.match(/css\/[\w-]+\.css\?v=\d+/g) || []).length, "1:15");
   check("index.html: ningún <link> se ha quedado en una versión anterior a la 91", [...idx.matchAll(/\.css\?v=(\d+)/g)].every((m) => Number(m[1]) >= 91));
   check("package.json y package-lock.json: versión ≥ 91", parseInt(JSON.parse(read("package.json")).version, 10) >= 91 && parseInt(JSON.parse(read("package-lock.json")).version, 10) >= 91);
   const { RELEASES } = await import("../js/whats-new.js");

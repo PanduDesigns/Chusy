@@ -5,6 +5,9 @@
 import { onAuthChange, signUp, logIn, logOut } from "./auth.js";
 import { auth } from "./firebase-init.js";
 import { applyTheme, getCachedTheme } from "./theme.js";
+import { createRenderScheduler } from "./render-scheduler.js"; // v97: repintado agrupado de los avisos de datos
+import { installModalManager } from "./modal-manager.js"; // v97: roles ARIA, foco y Tab de las ventanas modales
+import { installConnectionStatus } from "./connection-status.js"; // v97: aviso de «sin conexión»
 import { migrateLegacyCodesToYYXXX } from "./data/project-codes.js";
 import { createProject, updateProject, subscribeToAllProjects, subscribeToArchivedProjects, subscribeToProject, subscribeToAllUsers, archiveProject, isProjectVisibleToUser, ensureExclusiveProjectsSeeded, getOffersProject, migrateAutomotiveProjectIcons } from "./data/projects.js";
 import { isUpcomingForUser } from "./workflow-stages.js";
@@ -142,6 +145,16 @@ let activeFilters = {}; // { [filterKey]: Set(valores) }
 let searchText = ""; // cuadro de búsqueda de la barra de filtros — transitorio, no se recuerda entre sesiones (se reinicia en cada selectProject/selectMyTasks/selectTimeline, igual que activeFilters salvo en Mis tareas)
 let sortState = { column: null, direction: "asc" };
 let notifications = [];
+// v97: los avisos de DATOS (Firestore) piden el repintado con requestRender() en vez de llamar a renderShell():
+// al iniciar sesión llegan ~10 seguidos y antes cada uno repintaba toda la interfaz; ahora se agrupan en uno solo
+// (ver render-scheduler.js). Lo que hace la persona (abrir un proyecto, cambiar de vista…) sigue llamando a
+// renderShell() directo, y este cancela cualquier repintado pendiente porque ya lo hace él.
+const renderScheduler = createRenderScheduler(() => renderShell());
+const requestRender = () => renderScheduler.request();
+// v97: mejoras de interfaz que no pueden tumbar el arranque si algo fallara en ellas.
+for (const install of [installModalManager, installConnectionStatus]) {
+  try { install(); } catch (err) { console.warn("[v97] no se pudo activar una mejora de interfaz:", err); }
+}
 // v66: las tareas de cada proyecto se escuchan SOLO cuando hacen falta (ver
 // task-loader.js): el proyecto que se abre, Ofertas para quien la ve, y todos
 // a la vez únicamente al entrar en la línea de tiempo global, en Métricas o al
@@ -157,7 +170,7 @@ const taskLoader = createTaskLoader({
     const isCurrent = projectId === currentProjectId;
     if (isCurrent) syncCurrentTasks();
     schedulePruneOrphanTags(); // v93
-    if (mode === "timeline" || mode === "metrics" || mode === "orders" || mode === "parts-viewer" || (mode === "project" && isCurrent)) renderShell();
+    if (mode === "timeline" || mode === "metrics" || mode === "orders" || mode === "parts-viewer" || (mode === "project" && isCurrent)) requestRender();
   },
 });
 // { [projectId]: tasks[] } — objeto VIVO del cargador (no se reasigna). Solo trae
@@ -465,6 +478,7 @@ onAuthChange((profile, message) => {
 });
 
 function cleanup() {
+  renderScheduler.cancel(); // v97: nada pendiente de la cuenta que sale
   [unsubProjects, unsubArchivedProjects, unsubTrash, unsubUsers, unsubMyTasks, unsubTags, unsubCurrentProject, unsubNotifications, unsubQuickCreateConfig, unsubDriveConfig, unsubWorkCalendar, unsubOrdersAccess, unsubOrdersPending, unsubPartsViewerAccess, unsubCadParts].forEach((fn) => fn && fn());
   taskLoader.stopAll();
   store.stopAll(); // v73: por si acaso, que no quede en memoria nada de la cuenta que sale
@@ -516,7 +530,7 @@ function bootstrap() {
   sessionUid = currentUser.uid;
 
   if (unsubUsers) unsubUsers();
-  unsubUsers = subscribeToAllUsers((users) => { teamMembers = users; renderShell(); });
+  unsubUsers = subscribeToAllUsers((users) => { teamMembers = users; requestRender(); });
 
   if (unsubNotifications) unsubNotifications();
   unsubNotifications = subscribeToNotifications(
@@ -561,10 +575,10 @@ function bootstrap() {
   }
 
   if (unsubTags) unsubTags();
-  unsubTags = subscribeToAllTags((tags) => { tagsRegistry = tags; renderShell(); schedulePruneOrphanTags(); });
+  unsubTags = subscribeToAllTags((tags) => { tagsRegistry = tags; requestRender(); schedulePruneOrphanTags(); });
 
   if (unsubQuickCreateConfig) unsubQuickCreateConfig();
-  unsubQuickCreateConfig = subscribeToQuickCreateConfig((cfg) => { quickCreateEnabled = !!cfg.enabled; renderShell(); });
+  unsubQuickCreateConfig = subscribeToQuickCreateConfig((cfg) => { quickCreateEnabled = !!cfg.enabled; requestRender(); });
 
   // v68: archivos en Google Drive — el ajuste del equipo (meta/driveStorage).
   // Solo se vuelca al servicio; no hace falta repintar nada.
@@ -575,19 +589,19 @@ function bootstrap() {
   // sesión (la ventana de gestión reutiliza esta misma por el store). Repinta
   // porque el Calendario y la Línea de tiempo marcan festivos y avisos.
   if (unsubWorkCalendar) unsubWorkCalendar();
-  unsubWorkCalendar = subscribeToWorkCalendar(() => renderShell());
+  unsubWorkCalendar = subscribeToWorkCalendar(() => requestRender());
 
   // v86: quién ve «Pedidos» (meta/ordersAccess). Al llegar (o cambiar) se repinta, y se abre o se cierra la consulta del contador.
   if (unsubOrdersAccess) unsubOrdersAccess();
-  unsubOrdersAccess = subscribeToOrdersAccess((groups) => { ordersAllowed = groups; syncOrdersPendingSubscription(); renderShell(); });
+  unsubOrdersAccess = subscribeToOrdersAccess((groups) => { ordersAllowed = groups; syncOrdersPendingSubscription(); requestRender(); });
   syncOrdersPendingSubscription();
 
   // v90: quién ve «Visualizador de piezas» (meta/partsViewerAccess). Al llegar (o cambiar) se repinta; no tiene consulta propia.
   if (unsubPartsViewerAccess) unsubPartsViewerAccess();
-  unsubPartsViewerAccess = subscribeToPartsViewerAccess((groups) => { partsViewerAllowed = groups; renderShell(); });
+  unsubPartsViewerAccess = subscribeToPartsViewerAccess((groups) => { partsViewerAllowed = groups; requestRender(); });
 
   if (unsubMyTasks) unsubMyTasks();
-  unsubMyTasks = subscribeToMyTasks(currentUser.uid, (tasks) => { myTasks = tasks; myTasksLoaded = true; renderShell(); schedulePruneOrphanTags(); });
+  unsubMyTasks = subscribeToMyTasks(currentUser.uid, (tasks) => { myTasks = tasks; myTasksLoaded = true; requestRender(); schedulePruneOrphanTags(); });
 
   if (unsubProjects) unsubProjects();
   unsubProjects = subscribeToAllProjects((allProjects) => {
@@ -723,7 +737,7 @@ function selectProject(projectId) {
       selectMyTasks();
       return;
     }
-    renderShell();
+    requestRender(); // v97: suele llegar aquí mismo (store) y justo debajo se repinta a mano: así no se pinta dos veces
   });
   renderShell();
 }
@@ -757,7 +771,7 @@ function syncOrdersPendingSubscription() {
   const should = canSeeOrders();
   if (should && !ordersPendingSubscribed) {
     ordersPendingSubscribed = true;
-    unsubOrdersPending = subscribeToOrdersPending((tasks) => { ordersPendingTasks = tasks; renderSidebarOnly(); if (mode === "orders") renderShell(); });
+    unsubOrdersPending = subscribeToOrdersPending((tasks) => { ordersPendingTasks = tasks; if (mode === "orders") requestRender(); else renderSidebarOnly(); });
   } else if (!should && ordersPendingSubscribed) {
     if (unsubOrdersPending) unsubOrdersPending();
     unsubOrdersPending = null; ordersPendingSubscribed = false; ordersPendingTasks = [];
@@ -829,7 +843,7 @@ function selectTrash() {
   if (!unsubTrash && currentUser) {
     unsubTrash = subscribeToTrash({ uid: currentUser.uid, isAdmin: currentUser.role === "admin" }, (list) => {
       trashItems = list;
-      if (mode === "trash") renderShell();
+      if (mode === "trash") requestRender();
     });
   }
   mode = "trash";
@@ -889,20 +903,20 @@ function ensureArchivedProjects() {
   unsubArchivedProjects = subscribeToArchivedProjects((list) => {
     archivedProjects = list;
     archivedProjectsLoaded = true;
-    if (mode === "archive") renderShell();
+    if (mode === "archive") requestRender();
   });
   // Si la consulta fallara (el callback de error solo escribe en la consola),
   // no dejar la pantalla en «Cargando…» para siempre.
   setTimeout(() => {
     if (archivedProjectsLoaded || !unsubArchivedProjects) return;
     archivedProjectsLoaded = true;
-    if (mode === "archive") renderShell();
+    if (mode === "archive") requestRender();
   }, 10000);
 }
 
 /** Aviso de «cargando» dentro del contenido principal, con los estilos de siempre (sin CSS nuevo). */
 function loadingStateHtml(text) {
-  return `<div class="empty-state"><p>${text}</p></div>`;
+  return `<div class="empty-state" role="status"><p>${text}</p><div class="skeleton" aria-hidden="true"><span></span><span></span><span></span></div></div>`; // v97: el esqueleto da sensación de avance mientras llegan los datos
 }
 
 /**
@@ -1049,6 +1063,7 @@ function renderSidebarOnly() {
 }
 
 function renderShell() {
+  renderScheduler.cancel(); // v97: si había un repintado agrupado pendiente, este ya lo hace
   if (!currentUser) return;
 
   // La vuelven a poblar la vista de Lista y Mis tareas (cada una al final
@@ -1146,7 +1161,7 @@ function renderShell() {
       mainContentEl.innerHTML = loadingStateHtml("Cargando las tareas de todos los proyectos…");
       return;
     }
-    if (!unsubCadParts) unsubCadParts = subscribeToCadParts((entries) => { cadPartsEntries = entries; if (mode === "parts-viewer") renderShell(); });
+    if (!unsubCadParts) unsubCadParts = subscribeToCadParts((entries) => { cadPartsEntries = entries; if (mode === "parts-viewer") requestRender(); });
     const cadParts = buildPartsCatalog(getKnownProjectTasks(), projects, cadPartsEntries);
     topbarEl.innerHTML = `<span class="topbar__title">Visualizador de piezas</span><span class="topbar__count">${cadParts.length} ${cadParts.length === 1 ? "pieza" : "piezas"} con archivos CAD</span>`;
     renderPartsViewerView(mainContentEl, {

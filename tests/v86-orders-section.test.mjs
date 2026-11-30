@@ -419,7 +419,7 @@ function task(id, projectId, title, { design = true, stage = "purchase", purchas
   check("CSS: cada campo de la sub-fila no desborda (min-width 0, width 100%)", has(rule(".wf-trace__cell .field__input"), "min-width: 0") && has(rule(".wf-trace__cell .field__input"), "width: 100%"));
   check("CSS: «Pedidos» tiene cabecera, búsqueda, pestañas y tabla", ["orders-view", "orders-search", "orders-select", "orders-tab", "orders-input", "orders-project"].every((c) => css.includes(`.${c}`)));
   const idx = read("index.html");
-  eq("index.html: los 14 <link> con el mismo ?v=N (≥ 86; la entrega actual lo fija en v87-automotive-icons.test.mjs)", new Set([...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => m[1])).size + ":" + (idx.match(/css\/[\w-]+\.css\?v=\d+/g) || []).length, "1:14");
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 86; la entrega actual lo fija en v87-automotive-icons.test.mjs)", new Set([...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => m[1])).size + ":" + (idx.match(/css\/[\w-]+\.css\?v=\d+/g) || []).length, "1:15");
   check("index.html: ningún <link> se ha quedado en una versión anterior a la 86", [...idx.matchAll(/\.css\?v=(\d+)/g)].every((m) => Number(m[1]) >= 86));
   check("package.json: versión ≥ 86", parseInt(JSON.parse(read("package.json")).version, 10) >= 86);
   const { RELEASES } = await import("../js/whats-new.js");

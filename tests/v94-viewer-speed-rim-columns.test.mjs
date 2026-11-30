@@ -527,7 +527,7 @@ if (THREEmod && occt) {
   const idx = read("index.html");
   // (la entrega actual la fija v95-password-eye-sidebar-drawer-offer-start.test.mjs: aquí basta con que sea ≥ 94 y esté bien puesta en los 14)
   const linkVersions = [...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => Number(m[1]));
-  eq("index.html: los 14 <link> con el mismo ?v=N (≥ 94)", new Set(linkVersions).size + ":" + linkVersions.length + ":" + (linkVersions[0] >= 94), "1:14:true");
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 94)", new Set(linkVersions).size + ":" + linkVersions.length + ":" + (linkVersions[0] >= 94), "1:15:true");
   const pkgMajor = (f) => Number(String(JSON.parse(read(f)).version).split(".")[0]);
   check("package.json y package-lock.json: versión ≥ 94 y la misma", pkgMajor("package.json") >= 94 && pkgMajor("package.json") === pkgMajor("package-lock.json"));
   const { RELEASES } = await import("../js/whats-new.js");

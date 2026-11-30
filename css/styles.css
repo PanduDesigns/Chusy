@@ -39,3 +39,4 @@
 @import './12-metrics-notifications.css';  /* panel de métricas, campana y aviso grande de notificaciones */
 @import './13-admin-undo-trash.css';       /* Creación Rápida (admin), Deshacer, Papelera, Novedades */
 @import './14-drive-ids.css';              /* archivos en Google Drive e ID YYXXX */
+@import './15-modern.css';                 /* v97: capa de modernización (controles nativos, texto, táctil, esqueleto, aviso de conexión) */

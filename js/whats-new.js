@@ -25,6 +25,18 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 97,
+    date: "2026-11-27",
+    title: "Chusy más ágil al abrir y más cómodo de usar: ventanas con teclado, aviso sin conexión y retoques visuales",
+    items: [
+      "Al entrar, Chusy ya no se repinta una y otra vez mientras van llegando los datos: se pinta de una vez y se nota más fluido, sobre todo con muchos proyectos.",
+      "Las ventanas (tarea, proyecto, propiedades…) mantienen el teclado dentro: con Tab ya no te vas a lo que hay detrás y, al cerrarlas, el cursor vuelve a donde estabas.",
+      "Si se corta la conexión aparece abajo un aviso «Sin conexión»: puedes seguir viendo lo último que cargó Chusy y tus cambios se envían solos cuando vuelve la red.",
+      "Retoques visuales: casillas y controles con el color de Chusy, barras de desplazamiento más visibles (con el estilo estándar del navegador), una animación suave mientras carga, cifras alineadas en tablas y Gantt, y botones que se hunden un poco al pulsarlos.",
+      "En móvil y tablet, la barra del navegador toma el color del tema que tengas elegido.",
+    ],
+  },
+  {
     id: 96,
     date: "2026-11-26",
     title: "Tabla de planos en las ofertas y verificación del plano al convertir en proyecto",

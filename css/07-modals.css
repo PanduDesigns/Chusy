@@ -231,11 +231,12 @@ textarea.modal__title-input {
   flex: 1 1 auto; min-height: 0; max-height: 260px;
   /* v82: UNA sola regla; scroll siempre dibujado (`scroll`, no `auto`: con barras superpuestas —macOS— la de `auto` no se ve hasta que se desliza y parecía que la lista se cortaba). */
   overflow-x: hidden; overflow-y: scroll; overscroll-behavior: contain; scrollbar-gutter: stable;
-  scrollbar-width: thin; scrollbar-color: var(--border-strong, #cbd5e1) transparent;
+  /* v97: el pulgar usa --scrollbar-thumb (≥ 3:1 en los tres temas; antes un gris claro fijo que sobre blanco casi no se veía). La barra sigue siendo fina a propósito (v82). */
+  scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 .wc-list::-webkit-scrollbar { width: 8px; }
 .wc-list::-webkit-scrollbar-track { background: transparent; }
-.wc-list::-webkit-scrollbar-thumb { background: var(--border-strong, #cbd5e1); border-radius: 4px; }
+.wc-list::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 4px; }
 .wc-list::-webkit-scrollbar-thumb:hover { background: var(--color-text-faint, #94a3b8); }
 .wc-body > .wc-list { flex-shrink: 1; }
 .wc-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--color-line); font-size: 13px; }

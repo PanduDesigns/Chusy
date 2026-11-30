@@ -780,7 +780,7 @@ Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurab
 // ---------------------------------------------------------------- 7) entrega
 {
   const idx = read("index.html");
-  eq("index.html: los 14 <link> con el mismo ?v=N (≥ 90; la entrega actual la fija v91-convertir-step.test.mjs)", new Set([...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => m[1])).size + ":" + (idx.match(/css\/[\w-]+\.css\?v=\d+/g) || []).length, "1:14");
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 90; la entrega actual la fija v91-convertir-step.test.mjs)", new Set([...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => m[1])).size + ":" + (idx.match(/css\/[\w-]+\.css\?v=\d+/g) || []).length, "1:15");
   check("index.html: ningún <link> se ha quedado en una versión anterior a la 90", [...idx.matchAll(/\.css\?v=(\d+)/g)].every((m) => Number(m[1]) >= 90));
   check("package.json y package-lock.json: versión ≥ 90", parseInt(JSON.parse(read("package.json")).version, 10) >= 90 && parseInt(JSON.parse(read("package-lock.json")).version, 10) >= 90);
   const pkg = JSON.parse(read("package.json"));

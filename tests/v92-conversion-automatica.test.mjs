@@ -380,7 +380,7 @@ function clearBodyAll() { $$(".cad-viewer-overlay, .cad-assistant-overlay, .moda
   const idx = read("index.html");
   // (la entrega actual la fija v93-tags-suggest-and-mytasks-columns.test.mjs: aquí basta con que sea ≥ 92 y esté bien puesta en los 14)
   const linkVersions = [...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => Number(m[1]));
-  eq("index.html: los 14 <link> con el mismo ?v=N (≥ 92)", new Set(linkVersions).size + ":" + linkVersions.length + ":" + (linkVersions[0] >= 92), "1:14:true");
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 92)", new Set(linkVersions).size + ":" + linkVersions.length + ":" + (linkVersions[0] >= 92), "1:15:true");
   const pkgVersion = (f) => Number(String(JSON.parse(read(f)).version).split(".")[0]);
   check("package.json y package-lock.json: versión ≥ 92 y la misma", pkgVersion("package.json") >= 92 && pkgVersion("package.json") === pkgVersion("package-lock.json"));
   const { RELEASES } = await import("../js/whats-new.js");

@@ -17,6 +17,10 @@
 // ============================================================================
 const STORAGE_KEY = "chusy:theme";
 
+// v97: color de la barra del navegador en móvil/tablet (y de la ventana si se instala la app) = <meta name="theme-color">, uno por tema.
+// Son los mismos valores que --color-void de cada tema en css/01-variables.css; el script del <head> de index.html usa la misma tabla.
+export const BROWSER_CHROME_COLORS = { dark: "#17181A", light: "#FCFCFB", classic: "#FFFFFF" };
+
 function normalize(theme) {
   if (theme === "light") return "light";
   if (theme === "classic") return "classic";
@@ -36,6 +40,10 @@ export function getCachedTheme() {
 export function applyTheme(theme) {
   const normalized = normalize(theme);
   document.documentElement.dataset.theme = normalized;
+  try {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", BROWSER_CHROME_COLORS[normalized]);
+  } catch (e) { /* sin <meta> o sin DOM: nada que ajustar */ }
   try { localStorage.setItem(STORAGE_KEY, normalized); } catch (e) { /* localStorage no disponible (modo privado, etc.) */ }
   return normalized;
 }
