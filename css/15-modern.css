@@ -64,3 +64,40 @@ body:has(.bulk-toolbar) .connection-status { bottom: calc(84px + env(safe-area-i
 .connection-status__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-warning); }
 .connection-status.is-online .connection-status__dot { background: var(--color-success); }
 @keyframes connection-status-in { from { opacity: 0; translate: -50% 6px; } to { opacity: 1; translate: -50% 0; } }
+
+/* 9. Selector de personas por departamento (js/components/people-picker.js): grupos desplegables con la gente dentro, en el modal de tarea,
+      la asignación rápida y los popovers de la barra de selección múltiple. Solo variables de tema (sirve en los tres temas). */
+.people-group { border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-void-raised); }
+.chip-select > .people-group { flex: 1 1 100%; min-width: 0; }
+.people-group__head {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--radius-md);
+  font-size: 12.5px; font-weight: 600; color: var(--color-text-hi); cursor: pointer; list-style: none; user-select: none;
+}
+.people-group__head::-webkit-details-marker { display: none; }
+.people-group__head::before {
+  content: ""; flex: none; width: 6px; height: 6px; margin-right: 2px;
+  border-right: 1.5px solid var(--color-text-faint); border-bottom: 1.5px solid var(--color-text-faint);
+  rotate: -45deg; /* cerrado: apunta al final; abierto: hacia abajo (una sola flecha que gira, no dos iconos) */
+}
+.people-group[open] > .people-group__head::before { rotate: 45deg; }
+/* Apertura y cierre deslizándose (::details-content; si el navegador no lo entiende, se abre y cierra de golpe como siempre). */
+.people-group::details-content { interpolate-size: allow-keywords; overflow: clip; contain: layout; }
+.people-group:not([open])::details-content { block-size: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .people-group__head::before { transition: rotate 0.2s; }
+  .people-group::details-content {
+    transition: block-size, content-visibility, display;
+    transition-duration: 0.2s; transition-timing-function: ease-in-out; transition-behavior: allow-discrete;
+  }
+}
+.people-group__head:hover { background: var(--color-panel); }
+.people-group__name { flex: 1; min-width: 0; }
+.people-group__count { font-family: var(--font-mono); font-size: 11px; font-weight: 400; color: var(--color-text-faint); font-variant-numeric: tabular-nums; }
+.people-group__count.has-selection { color: var(--color-signal-text); font-weight: 600; }
+.people-group__body { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 10px 10px; } /* el relleno deja sitio al anillo de foco, que el recorte de ::details-content cortaría */
+/* En los popovers: la lista va en vertical, sin marco, y cada persona ocupa todo el ancho. */
+.people-popover { min-width: 260px; max-height: min(60vh, 440px); }
+.people-popover .people-group { border: 0; background: transparent; margin-bottom: 2px; }
+.people-popover .people-group__body { display: block; padding: 4px 4px 6px; }
+.people-popover .filter-popover__item { width: 100%; }
+.filter-popover__item.people-pick { background: transparent; border: 0; font: inherit; font-size: 12.5px; color: var(--color-text-hi); text-align: left; }

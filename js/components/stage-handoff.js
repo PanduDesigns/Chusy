@@ -28,6 +28,7 @@ import { getWorkCalendar } from "../data/work-calendar.js";
 import { describeDay, formatDayMonth, dateKey } from "../work-calendar.js";
 import { planTaskCheck, taskWorkflow, planStageHandoff, updateStage, purchaseTrace, STAGE_LABELS, STAGE_SHORT, PURCHASE_DEFAULT_DAYS, PURCHASE_TRACE_MAX } from "../workflow-stages.js";
 import { attachSupplierSuggest } from "./text-suggest.js";
+import { memberOptionsHtml } from "./people-picker.js"; // v97: responsables por departamento
 
 const activeMembers = (members, keepUid) =>
   [...(members || [])]
@@ -64,7 +65,7 @@ export function openStageHandoffDialog({ workflow, from, to, taskTitle, teamMemb
             <span class="field__label">Responsable de ${escapeHtml(STAGE_LABELS[to])}</span>
             <select class="field__select" id="sh-who">
               <option value="">— Elige responsable —</option>
-              ${members.map((m) => `<option value="${escapeHtml(m.uid)}"${m.uid === state.assigneeId ? " selected" : ""}>${escapeHtml(m.name || "Sin nombre")}</option>`).join("")}
+              ${memberOptionsHtml(members, state.assigneeId)}
             </select>
           </label>
           <div class="modal-row">

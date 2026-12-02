@@ -112,6 +112,44 @@ export function departmentOptionsFor(currentValue) {
 }
 
 // ============================================================================
+// Personas agrupadas por departamento (v97)
+//
+// Con un equipo grande, un selector de responsables que lista a todo el mundo
+// seguido se hace inmanejable. `groupMembersByDepartment()` clasifica a las
+// personas por su `users/{uid}.department` para que los selectores (modal de
+// tarea, asignación masiva, Creación Rápida, desplegables de etapa) las
+// enseñen en grupos: primero los departamentos de `DEPARTMENTS`, en ese orden;
+// luego el «Diseño» antiguo si alguien aún lo tiene; y al final «Sin
+// departamento» (incluye cuentas sin departamento o con un valor que ya no
+// existe). Los grupos vacíos no salen y dentro de cada grupo se ordena por
+// nombre (sin distinguir mayúsculas ni tildes). Es puro: no toca el DOM.
+// ============================================================================
+const MEMBER_NAME_COLLATOR = new Intl.Collator("es", { sensitivity: "base", numeric: true });
+
+/**
+ * @param {Array<{uid?: string, name?: string, department?: string}>} members
+ * @returns {{value: string, label: string, members: object[]}[]}  `value` "" = «Sin departamento»
+ */
+export function groupMembersByDepartment(members) {
+  const buckets = new Map();
+  for (const m of members || []) {
+    if (!m) continue;
+    const found = findDepartment(m.department);
+    const key = found ? found.value : "";
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(m);
+  }
+  const order = [...DEPARTMENTS.map((d) => d.value), LEGACY_DEPARTMENT.value, ""];
+  return order
+    .filter((key) => buckets.has(key))
+    .map((key) => ({
+      value: key,
+      label: key === LEGACY_DEPARTMENT.value ? `${LEGACY_DEPARTMENT.label} (sin sector)` : key ? departmentLabel(key) : "Sin departamento",
+      members: buckets.get(key).sort((a, b) => MEMBER_NAME_COLLATOR.compare(a.name || "", b.name || "")),
+    }));
+}
+
+// ============================================================================
 // Alcance de Métricas por departamento (v77)
 //
 // Quién pertenece a qué departamento ya estaba claro desde la v55: cada

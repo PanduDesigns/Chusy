@@ -48,6 +48,7 @@
 // ============================================================================
 import { el, uid, escapeHtml, badgeHtml, showToast, PRIORITY_LABELS } from "../utils.js";
 import { mountAppearancePicker } from "./project-appearance-picker.js";
+import { memberOptionsHtml } from "./people-picker.js"; // v97: responsables por departamento
 import { normalizeTemplateStages, STAGE_KEYS, STAGE_SHORT, STAGE_LABELS, PURCHASE_DEFAULT_DAYS } from "../workflow-stages.js";
 import {
   getQuickCreateProducts,
@@ -347,7 +348,7 @@ export function openQuickCreateAdminModal({ currentUser, quickCreateEnabled, tea
             <label class="wf-check wf-check--${k}"><input type="checkbox" class="qc-stage-on" data-stage="${k}"${st[k].enabled ? " checked" : ""}> ${escapeHtml(STAGE_SHORT[k])}</label>
             <select class="field__select qc-stage-who" data-stage="${k}" title="Responsable preasignado de ${escapeHtml(STAGE_LABELS[k])} (opcional)">
               <option value="">Sin responsable</option>
-              ${stageMembers.map((m) => `<option value="${escapeHtml(m.uid)}"${m.uid === st[k].assigneeId ? " selected" : ""}>${escapeHtml(m.name || "Sin nombre")}</option>`).join("")}
+              ${memberOptionsHtml(stageMembers, st[k].assigneeId)}
             </select>
             <input class="field__input qc-stage-days" type="number" min="0" step="1" data-stage="${k}" value="${(t.stages && t.stages[k] && t.stages[k].days !== null && t.stages[k].days !== undefined) ? t.stages[k].days : ""}" placeholder="${k === "purchase" ? PURCHASE_DEFAULT_DAYS : "Días"}" title="Días LABORABLES de ${escapeHtml(STAGE_LABELS[k])}${k === "purchase" ? ` (por defecto ${PURCHASE_DEFAULT_DAYS})` : " (opcional)"}">
           </div>`).join("")}

@@ -132,6 +132,7 @@ import { createCodeResolver, isIdError, PROJECT_CODE_SEED, ID_ERROR_MESSAGE } fr
 import { idChipHtml, idPendingHtml, wireIdChips } from "./id-chip.js";
 import { DRAWING_PREFIXES, normalizeDrawings, drawingsForSave, makeDrawing, hasDrawingCode } from "../drawings.js";
 import { drawingsTableHtml, wireDrawingsTable } from "./drawings-table.js";
+import { peopleGroupsHtml, refreshPeopleGroupCounts, wirePeopleGroups, memberOptionsHtml } from "./people-picker.js"; // v97: responsables por departamento
 
 const PRIORITIES = ["urgente", "alta", "media", "baja"];
 let lastPickedTagColor = TAG_COLOR_PALETTE[0];
@@ -195,6 +196,7 @@ export function openTaskModal({
   const root = document.getElementById("modal-root");
   const isNew = !taskId;
   const projects = allProjects || [];
+  const peopleOpenState = new Map(); // v97: grupos de Responsables que la persona abre o cierra a mano
   let draft = emptyDraft({ project, isPersonal, defaultSectionId, presetDueDate, currentUserId: currentUserProfile?.uid });
   // ownerId de la tarea tal como está en Firestore ahora mismo (null si
   // nunca lo tuvo) — no es parte del draft porque no se elige a mano en
@@ -402,14 +404,21 @@ export function openTaskModal({
           <div class="field">
             <span class="field__label">Responsables</span>
             <div class="chip-select" id="t-assignees">
-              ${[...(teamMembers || [])]
-                .filter((m) => (!m.isImported && !m.deleted) || draft.assigneeIds.includes(m.uid))
-                .sort((a, b) => ((a.isImported || a.deleted) ? 1 : 0) - ((b.isImported || b.deleted) ? 1 : 0))
-                .map((m) => `
-                <button type="button" class="chip${draft.assigneeIds.includes(m.uid) ? " is-selected" : ""}" data-uid="${m.uid}">
+              ${peopleGroupsHtml(
+                [...(teamMembers || [])]
+                  .filter((m) => (!m.isImported && !m.deleted) || draft.assigneeIds.includes(m.uid))
+                  .sort((a, b) => ((a.isImported || a.deleted) ? 1 : 0) - ((b.isImported || b.deleted) ? 1 : 0)),
+                {
+                  selectedUids: draft.assigneeIds,
+                  focusDepartment: currentUserProfile?.department || "",
+                  openState: peopleOpenState,
+                  itemHtml: (m, selected) => `
+                <button type="button" class="chip${selected ? " is-selected" : ""}" data-uid="${m.uid}">
                   <span class="avatar avatar--sm" style="background:${colorFromString(m.uid)}">${initials(m.name)}</span>
                   ${escapeHtml(m.name)}${m.isImported ? ` <span style="color:var(--color-text-faint);">· Asana</span>` : m.deleted ? ` <span style="color:var(--color-text-faint);">· Eliminado</span>` : ""}
-                </button>`).join("")}
+                </button>`,
+                }
+              )}
             </div>
           </div>
 
@@ -1222,6 +1231,7 @@ export function openTaskModal({
 
   function wfRefreshAssigneeChips() {
     overlay.querySelectorAll("#t-assignees .chip").forEach((c) => c.classList.toggle("is-selected", draft.assigneeIds.includes(c.dataset.uid)));
+    refreshPeopleGroupCounts(overlay.querySelector("#t-assignees")); // v97: «elegidas/total» de cada departamento
   }
 
   /** Copia la etapa activa a los campos principales (responsable, inicio, fin) y a sus controles. */
@@ -1314,7 +1324,7 @@ export function openTaskModal({
           <div class="wf-row__controls">
             <select class="field__select wf-row__who" data-wf-who="${k}" aria-label="Responsable de ${escapeHtml(STAGE_LABELS[k])}">
               <option value="">Sin responsable</option>
-              ${members.map((m) => `<option value="${escapeHtml(m.uid)}"${m.uid === s.assigneeId ? " selected" : ""}>${escapeHtml(m.name || "Sin nombre")}</option>`).join("")}${extra}
+              ${memberOptionsHtml(members, s.assigneeId)}${extra}
             </select>
             <input class="field__input wf-row__date" type="date" data-wf-start="${k}" value="${toDateInputValue(s.startDate)}" aria-label="Inicio de ${escapeHtml(STAGE_SHORT[k])}" title="Inicio">
             <input class="field__input wf-row__date" type="date" data-wf-due="${k}" value="${toDateInputValue(s.dueDate)}" aria-label="Fin de ${escapeHtml(STAGE_SHORT[k])}" title="Fin">
@@ -1442,6 +1452,7 @@ export function openTaskModal({
 
     const assigneesBox = overlay.querySelector("#t-assignees");
     if (assigneesBox) {
+      wirePeopleGroups(assigneesBox, peopleOpenState);
       assigneesBox.querySelectorAll(".chip").forEach((chip) => {
         chip.addEventListener("click", () => {
           const u = chip.dataset.uid;
@@ -1459,6 +1470,7 @@ export function openTaskModal({
           set.has(u) ? set.delete(u) : set.add(u);
           draft.assigneeIds = [...set];
           chip.classList.toggle("is-selected", set.has(u));
+          refreshPeopleGroupCounts(assigneesBox);
           markDirty();
           updateScheduleWarning();
         });

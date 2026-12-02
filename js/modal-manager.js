@@ -28,7 +28,7 @@
 // ============================================================================
 
 export const OVERLAY_SELECTOR = ".modal-overlay, .fp-overlay, .cad-viewer-overlay";
-const FOCUSABLE_SELECTOR = "a[href], button, input:not([type=\"hidden\"]), select, textarea, [contenteditable=\"\"], [contenteditable=\"true\"], [tabindex]";
+const FOCUSABLE_SELECTOR = "a[href], button, summary, input:not([type=\"hidden\"]), select, textarea, [contenteditable=\"\"], [contenteditable=\"true\"], [tabindex]";
 const HEADING_SELECTOR = ".modal__header h1, .modal__header h2, .modal__header h3, .modal__header h4, h1, h2, h3, h4";
 const DIALOG_ROLE_SELECTOR = "[role=\"dialog\"], [role=\"alertdialog\"]";
 const TITLE_FIELD_SELECTOR = ".modal__title-input";
@@ -68,6 +68,8 @@ export function installModalManager({ doc = document } = {}) {
   function isHidden(el, layer) {
     for (let n = el; n; n = n.parentElement) {
       if (n.hidden || (n.classList && n.classList.contains("hidden"))) return true;
+      // El contenido de un <details> plegado (p. ej. los departamentos del selector de personas) no se puede enfocar; su <summary>, sí.
+      if (n.parentElement && n.parentElement.tagName === "DETAILS" && !n.parentElement.open && n.tagName !== "SUMMARY") return true;
       const cs = win.getComputedStyle(n);
       if (cs.display === "none" || (n === el && cs.visibility === "hidden")) return true;
       if (n === layer) break;

@@ -26,6 +26,7 @@
 // ============================================================================
 import { el, escapeHtml, showToast, initials, colorFromString, toDateInputValue } from "../utils.js";
 import { subscribeToWorkCalendar, updateWorkCalendar } from "../data/work-calendar.js";
+import { memberOptionsHtml } from "./people-picker.js"; // v97: personas por departamento
 import {
   ABSENCE_TYPES, HOLIDAY_SCOPES, EMPTY_CALENDAR,
   addHoliday, updateHoliday, removeHoliday, mergeHolidays, removeObsoleteHolidays, addAbsence, updateAbsence, removeAbsence,
@@ -225,7 +226,7 @@ export function openWorkCalendarModal({ currentUser, teamMembers }) {
   function personOptions(selected, includeSelectedMissing) {
     const list = [...assignable];
     if (includeSelectedMissing && selected && !list.some((m) => m.uid === selected)) list.push({ uid: selected, name: nameOf(selected) });
-    return list.map((m) => `<option value="${m.uid}"${m.uid === selected ? " selected" : ""}>${escapeHtml(m.name || "Sin nombre")}</option>`).join("");
+    return memberOptionsHtml(list, selected);
   }
   function typeOptions(selected) {
     return Object.entries(ABSENCE_TYPES).map(([value, label]) => `<option value="${value}"${value === selected ? " selected" : ""}>${escapeHtml(label)}</option>`).join("");

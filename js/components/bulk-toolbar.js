@@ -12,6 +12,7 @@
 // ============================================================================
 import { showToast, escapeHtml, initials, colorFromString, projectIcon, plainTitleText } from "../utils.js";
 import { openContextMenu } from "./context-menu.js";
+import { openPeoplePopover } from "./people-picker.js"; // v97: personas agrupadas por departamento
 import {
   bulkUpdateTasks,
   bulkMoveToSectionInProject,
@@ -130,28 +131,29 @@ export function renderBulkToolbar({ selectedTasks, teamMembers, project, project
 
   anchor.querySelector('[data-action="assign"]').addEventListener("click", (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    openContextMenu({
-      x: rect.left, y: rect.top,
-      items: sortedMembers(teamMembers).map((m) => ({
-        label: m.name,
-        icon: "👤",
-        onClick: async () => {
-          // Qué tareas de las seleccionadas NO tenían ya a esta persona
-          // como responsable — son las únicas que de verdad suponen una
-          // asignación nueva y merecen un aviso; el resto simplemente
-          // "seguía siendo suyas", reafirmarlo no es información nueva.
-          const newlyAssignedTasks = selectedTasks.filter((t) => !(t.assigneeIds || []).includes(m.uid));
-          const snapshot = takeTaskSnapshot(selectedTasks);
-          try {
-            await bulkAssignSingle(selectedTasks, m.uid);
-            offerUndoForTasks(`Asignadas a ${m.name}.`, snapshot);
-            notifyBulkForPerson(m.uid, newlyAssignedTasks, { currentUser, teamMembers, projects });
-          } catch (err) {
-            console.error(err);
-            showToast("No se pudo aplicar el cambio. Inténtalo de nuevo.", "error");
-          }
-        },
-      })),
+    // v97: popover agrupado por departamento (antes, un menú plano con todo el equipo seguido)
+    openPeoplePopover(rect, {
+      className: "bulk-assign-popover",
+      title: "Asignar a…",
+      members: sortedMembers(teamMembers),
+      mode: "pick",
+      focusDepartment: (currentUser && currentUser.department) || "",
+      onPick: async (m) => {
+        // Qué tareas de las seleccionadas NO tenían ya a esta persona
+        // como responsable — son las únicas que de verdad suponen una
+        // asignación nueva y merecen un aviso; el resto simplemente
+        // "seguía siendo suyas", reafirmarlo no es información nueva.
+        const newlyAssignedTasks = selectedTasks.filter((t) => !(t.assigneeIds || []).includes(m.uid));
+        const snapshot = takeTaskSnapshot(selectedTasks);
+        try {
+          await bulkAssignSingle(selectedTasks, m.uid);
+          offerUndoForTasks(`Asignadas a ${m.name}.`, snapshot);
+          notifyBulkForPerson(m.uid, newlyAssignedTasks, { currentUser, teamMembers, projects });
+        } catch (err) {
+          console.error(err);
+          showToast("No se pudo aplicar el cambio. Inténtalo de nuevo.", "error");
+        }
+      },
     });
   });
 
@@ -362,33 +364,15 @@ function openDatesPopover(anchorBtn, ids, selectedTasks) {
 // seguidas sin cerrar y reabrir. Desmarcar quita a esa persona otra vez.
 // ----------------------------------------------------------------------
 function openCollabPopover(anchorRect, { ids, teamMembers, selectedTasks, currentUser, projects }) {
-  document.querySelectorAll(".bulk-collab-popover").forEach((p) => p.remove());
-
-  const pop = document.createElement("div");
-  pop.className = "bulk-collab-popover filter-popover";
-  pop.innerHTML = `
-    <div class="columns-menu__title">Añadir colaboradores</div>
-    ${sortedMembers(teamMembers)
-      .map(
-        (m) => `
-      <label class="filter-popover__item">
-        <input type="checkbox" data-uid="${m.uid}">
-        <span class="avatar avatar--sm" style="background:${colorFromString(m.uid)}">${initials(m.name)}</span>
-        <span>${escapeHtml(m.name)}</span>
-      </label>`
-      )
-      .join("")}`;
-  document.body.appendChild(pop);
-
-  const left = Math.min(anchorRect.left, window.innerWidth - pop.offsetWidth - 12);
-  const top = Math.max(8, anchorRect.top - pop.offsetHeight - 8);
-  pop.style.left = `${Math.max(8, left)}px`;
-  pop.style.top = `${top}px`;
-
-  pop.querySelectorAll("[data-uid]").forEach((cb) => {
-    cb.addEventListener("change", async () => {
-      const uid = cb.dataset.uid;
-      if (cb.checked) {
+  // v97: agrupado por departamento (casillas que se aplican al momento, como antes)
+  openPeoplePopover(anchorRect, {
+    className: "bulk-collab-popover",
+    title: "Añadir colaboradores",
+    members: sortedMembers(teamMembers),
+    mode: "check",
+    focusDepartment: (currentUser && currentUser.department) || "",
+    onToggle: async (uid, checked) => {
+      if (checked) {
         const newlyAssignedTasks = selectedTasks.filter((t) => !(t.assigneeIds || []).includes(uid));
         try {
           await bulkAddAssignees(ids, [uid]);
@@ -400,20 +384,8 @@ function openCollabPopover(anchorRect, { ids, teamMembers, selectedTasks, curren
       } else {
         runAction(bulkRemoveAssigneeWithOwnerTransfer(selectedTasks, uid));
       }
-    });
+    },
   });
-
-  function close() {
-    document.removeEventListener("click", onOutside);
-    document.removeEventListener("keydown", onKeydown);
-    pop.remove();
-  }
-  function onOutside(e) { if (!pop.contains(e.target)) close(); }
-  function onKeydown(e) { if (e.key === "Escape") close(); }
-  setTimeout(() => {
-    document.addEventListener("click", onOutside);
-    document.addEventListener("keydown", onKeydown);
-  }, 0);
 }
 
 // ----------------------------------------------------------------------

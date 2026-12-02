@@ -61,6 +61,7 @@ import { getWorkCalendar } from "../data/work-calendar.js";
 import { setProjectSections } from "../data/projects.js";
 import { notifyBulkAssignment } from "../data/notifications.js";
 import { openQuickCreateAdminModal } from "./quick-create-admin-modal.js";
+import { peopleGroupsHtml, wirePeopleGroups } from "./people-picker.js"; // v97: personas por departamento
 import { isOffersProject } from "../offers.js";
 import { planTemplateWorkflow, normalizeTemplateStages, STAGE_KEYS, STAGE_SHORT, describeStageDates } from "../workflow-stages.js";
 
@@ -90,6 +91,7 @@ export function openQuickCreateModal({ project, currentUser, quickCreateEnabled,
     configs: {}, // { [productId]: { selections, instanceName, deliveryDate, sectionId } }
     lastUsedDeliveryDate: "", // comodidad: la última fecha de entrega usada se propone como punto de partida del siguiente producto
     assignPeople: [], // [uid, ...] — orden en que se han ido marcando
+    peopleOpen: new Map(), // v97: grupos de departamento que la persona abre o cierra a mano (sobrevive a los repintados)
     assignments: {}, // { [uid]: Set(taskId) } — taskId incluye mainTaskIdFor(productId)
     stageOverrides: {}, // v84: { [taskId]: { design?: bool, purchase?: bool, production?: bool } } — etapas que el usuario marca/quita en «Fechas resultantes» para ESTA inserción
     busy: false,
@@ -395,15 +397,16 @@ export function openQuickCreateModal({ project, currentUser, quickCreateEnabled,
 
   function renderAssignBlock(assignableTasks) {
     const multi = state.selectedProductIds.length > 1;
-    const peopleChips = assignableMembers
-      .map(
-        (m) => `
-      <button type="button" class="chip${state.assignPeople.includes(m.uid) ? " is-selected" : ""}" data-assign-person="${m.uid}">
+    const peopleChips = peopleGroupsHtml(assignableMembers, {
+      selectedUids: state.assignPeople,
+      focusDepartment: (currentUser && currentUser.department) || "",
+      openState: state.peopleOpen,
+      itemHtml: (m, selected) => `
+      <button type="button" class="chip${selected ? " is-selected" : ""}" data-assign-person="${m.uid}">
         <span class="avatar avatar--sm" style="background:${colorFromString(m.uid)}">${initials(m.name)}</span>
         ${escapeHtml(m.name)}
-      </button>`
-      )
-      .join("");
+      </button>`,
+    });
 
     const blocks = state.assignPeople
       .map((personUid) => assignableMembers.find((m) => m.uid === personUid))
@@ -597,6 +600,7 @@ export function openQuickCreateModal({ project, currentUser, quickCreateEnabled,
       state.stageOverrides = { ...state.stageOverrides, [id]: { ...(state.stageOverrides[id] || {}), [cb.dataset.qcStageKey]: cb.checked } };
       refreshDatesPreview();
     });
+    wirePeopleGroups(overlay, state.peopleOpen);
     overlay.querySelectorAll("[data-assign-person]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const personUid = btn.dataset.assignPerson;

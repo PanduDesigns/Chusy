@@ -26,10 +26,11 @@ import { toDate } from "./utils.js";
 export const RELEASES = [
   {
     id: 97,
-    date: "2026-11-27",
-    title: "Chusy más ágil al abrir y más cómodo de usar: ventanas con teclado, aviso sin conexión y retoques visuales",
+    date: "2026-12-01",
+    title: "Chusy más ágil al abrir y más cómodo de usar: responsables por departamento, ventanas con teclado, aviso sin conexión y retoques visuales",
     items: [
       "Al entrar, Chusy ya no se repinta una y otra vez mientras van llegando los datos: se pinta de una vez y se nota más fluido, sobre todo con muchos proyectos.",
+      "Al asignar tareas, la gente sale agrupada por departamento en desplegables (Diseño, Técnicos, Producción, Almacén…): abres el departamento y eliges dentro. Vale en el modal de tarea, en la asignación de varias tareas a la vez, en Creación Rápida y en los desplegables de etapa; se abre solo tu departamento y los que ya tienen a alguien elegido.",
       "Las ventanas (tarea, proyecto, propiedades…) mantienen el teclado dentro: con Tab ya no te vas a lo que hay detrás y, al cerrarlas, el cursor vuelve a donde estabas.",
       "Si se corta la conexión aparece abajo un aviso «Sin conexión»: puedes seguir viendo lo último que cargó Chusy y tus cambios se envían solos cuando vuelve la red.",
       "Retoques visuales: casillas y controles con el color de Chusy, barras de desplazamiento más visibles (con el estilo estándar del navegador), una animación suave mientras carga, cifras alineadas en tablas y Gantt, y botones que se hunden un poco al pulsarlos.",
