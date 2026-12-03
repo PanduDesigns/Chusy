@@ -8,11 +8,16 @@
 //     onSaved(id)   se llama al guardarse la subida
 //     deps          solo para pruebas: { createEntry }
 //   Devuelve { close, ready }.
+//
+// v98: igual que en los adjuntos de una tarea, al añadir un .ipt/.iam que no trae su .STEP/.STP gemelo Chusy puede crear el STP SOLO (con
+// Inventor, en tu PC; step-auto-flow.js, la misma lógica y la misma pregunta de la primera vez). El STP creado entra en la lista y se sube JUNTO
+// con el .ipt/.iam en el mismo documento de `cadParts`, que es lo que empareja el 3D. Mientras se crea, «Subir» espera.
 // ============================================================================
 import { el, escapeHtml, showToast, uid } from "../utils.js";
 import { formatBytes, buildDriveAttachment } from "../drive-files.js";
 import { isAbortError } from "../drive-storage.js";
 import { partitionUploadBatch } from "../cad-viewer.js";
+import { createStepAutoFlow } from "./step-auto-flow.js";
 import { projectSectorKey } from "../project-properties.js";
 import { LIBRARY_ACCEPT, validateLibraryFiles, libraryFolderPath, LIBRARY_TITLE_MAX } from "../parts-library.js";
 import { createCadPart } from "../data/cad-parts.js";
@@ -25,6 +30,14 @@ export function openPartsUploadModal({ storage, currentUser, projects = [], onSa
   let items = [];
   let busy = false;
   let closed = false;
+  let converting = 0; // v98: STP que se están creando ahora mismo
+  const stepFlow = createStepAutoFlow({
+    enqueue: (f) => pushItem(f),
+    getKnown: () => items.map((i) => ({ name: i.file.name })),
+    onPendingChange: (n) => { converting = n; if (!closed) renderFiles(); },
+    labels: { target: "a la subida" },
+    deps: deps.stepFlow || {},
+  });
 
   const overlay = el(`
     <div class="modal-overlay">
@@ -88,16 +101,25 @@ export function openPartsUploadModal({ storage, currentUser, projects = [], onSa
     const { needsStep } = partitionUploadBatch(items.map((i) => i.file), []);
     const warn = $("#pu-warn");
     warn.hidden = !needsStep.length;
-    warn.textContent = needsStep.length ? `Sin su .STEP/.STP no se podrán ver en 3D: ${needsStep.map((f) => f.name).join(", ")}. Puedes subirlas igualmente y añadir el STEP más tarde.` : "";
-    $("#pu-save").disabled = busy || !items.length;
+    warn.textContent = !needsStep.length ? ""
+      : converting ? `Creando el .STP de ${needsStep.map((f) => f.name).join(", ")} con Inventor en tu equipo… «Subir» se activa en cuanto esté (o si lo cancelas).`
+      : `Sin su .STEP/.STP no se podrán ver en 3D: ${needsStep.map((f) => f.name).join(", ")}. Puedes subirlas igualmente y añadir el STEP más tarde.`;
+    $("#pu-save").disabled = busy || !items.length || converting > 0;
     $("#pu-save").textContent = items.some((i) => i.status === "error") ? "Reintentar" : "Subir";
     $("#pu-status").textContent = items.length ? `${items.length} ${items.length === 1 ? "archivo" : "archivos"}` : "";
   }
 
+  /** Añade un archivo a la lista de subida (sin repetir nombres). */
+  function pushItem(f) {
+    if (closed) return;
+    if (items.some((i) => i.file.name.toLowerCase() === f.name.toLowerCase())) return;
+    items.push({ id: uid(), file: f, status: "ready", loaded: 0 });
+    renderFiles();
+  }
+
   function addFiles(fileList) {
     const { accepted, rejected } = validateLibraryFiles(fileList);
-    const have = new Set(items.map((i) => i.file.name.toLowerCase()));
-    accepted.forEach((f) => { if (!have.has(f.name.toLowerCase())) items.push({ id: uid(), file: f, status: "ready", loaded: 0 }); });
+    stepFlow.addFiles(accepted); // v98: el .ipt/.iam sin su STEP dispara la conversión automática, como en las tareas
     if (rejected.length) showToast(`${rejected.length === 1 ? "Un archivo no se añadió" : rejected.length + " archivos no se añadieron"}: ${rejected.map((r) => `${r.name} (${r.reason})`).join(" · ")}`, "error");
     renderFiles();
   }
@@ -118,6 +140,7 @@ export function openPartsUploadModal({ storage, currentUser, projects = [], onSa
   function close() {
     if (closed) return;
     closed = true;
+    stepFlow.destroy();
     items.forEach((i) => { if (i.controller) i.controller.abort(); });
     document.removeEventListener("keydown", onKeydown);
     overlay.remove();

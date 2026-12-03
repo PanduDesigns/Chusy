@@ -190,6 +190,10 @@ textarea.modal__title-input {
 .open-location-btn--topbar .open-location-btn__label { white-space: nowrap; }
 @media (max-width: 1499px) { .open-location-btn--topbar .open-location-btn__label { display: none; } }
 @media (max-width: 1159px) { .open-location-btn--topbar { display: none; } }
+/* v98: botón «Propiedades» de la barra del proyecto: texto en pantallas anchas, solo el icono en las estrechas (nunca desaparece) */
+.topbar__properties-btn { white-space: nowrap; }
+.topbar__properties-btn [aria-hidden] { margin-right: 5px; }
+@media (max-width: 1299px) { .topbar__properties-label { display: none; } .topbar__properties-btn [aria-hidden] { margin-right: 0; } }
 /* En la fila Comercial + Ubicación de Propiedades, la etiqueta de Ubicación
    (con su botón) mide un poco más que la de Comercial: se igualan las dos
    para que sus casillas queden a la misma altura. */
@@ -494,6 +498,68 @@ textarea.modal__title-input {
 .cad-viewer-notice__btn { flex-shrink: 0; padding: 4px 9px; font-size: 12px; font-weight: 600; color: #1a1d21; background: #FFD23F; border: 0; border-radius: 6px; cursor: pointer; }
 .cad-viewer-notice__btn:hover { background: #ffdf6b; }
 .cad-viewer-notice__btn:disabled { opacity: 0.7; cursor: progress; }
+
+/* ---- v98 · Visor 3D: sección (plano de corte), pestañas Medidas / Piezas y árbol de piezas del ensamblaje ---- */
+.cad-viewer-btn[hidden] { display: none; }
+.cad-viewer-panel--parts { width: 330px; }
+.cad-viewer-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--color-line); }
+.cad-viewer-tab {
+  padding: 6px 12px; font-size: 12px; font-weight: 700; letter-spacing: 0.03em; color: var(--color-text-faint); background: none; border: 0;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer;
+}
+.cad-viewer-tab[hidden] { display: none; }
+.cad-viewer-tab:hover { color: var(--color-text-hi); }
+.cad-viewer-tab.is-active { color: var(--color-text-hi); border-bottom-color: var(--color-signal); }
+.cad-viewer-tabpane { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.cad-viewer-tabpane[hidden] { display: none; }
+
+.cad-section {
+  position: absolute; top: 10px; right: 10px; z-index: 4; width: 232px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+  color: var(--color-text-hi); background: var(--color-panel); border: 1px solid var(--color-line-bright, var(--color-line)); border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+.cad-section[hidden] { display: none; }
+.cad-section__head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.cad-section__close { background: none; border: 0; color: var(--color-text-faint); cursor: pointer; font-size: 13px; padding: 0 2px; }
+.cad-section__close:hover { color: var(--color-danger); }
+.cad-section__axes { display: flex; gap: 6px; }
+.cad-section__axes .cad-viewer-btn { flex: 1; text-align: center; font-weight: 700; }
+.cad-section__slider { width: 100%; margin: 2px 0; accent-color: #e8590c; cursor: pointer; }
+.cad-section__readout { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; color: var(--color-text-hi); text-align: center; }
+.cad-section__row { display: flex; gap: 6px; }
+.cad-section__row .cad-viewer-btn { flex: 1; padding-inline: 6px; }
+.cad-section__hint { margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--color-text-faint); }
+
+.cad-parts__search {
+  width: 100%; box-sizing: border-box; padding: 6px 9px; font-size: 12.5px; color: var(--color-text-hi); background: var(--color-void-raised);
+  border: 1px solid var(--color-line); border-radius: var(--radius-sm);
+}
+.cad-parts__actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.cad-parts__actions .cad-viewer-btn { padding: 4px 8px; font-size: 12px; }
+.cad-parts__actions .cad-viewer-btn:disabled { opacity: 0.45; cursor: default; }
+.cad-parts__summary { font-size: 11.5px; color: var(--color-text-faint); }
+.cad-parts__tree { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.cad-part { display: flex; align-items: center; gap: 2px; padding: 2px 2px 2px calc(var(--depth, 0) * 14px); border-radius: 6px; font-size: 12.5px; }
+.cad-part:hover { background: var(--color-void-raised); }
+.cad-part__caret, .cad-part__eye, .cad-part__solo { flex: none; width: 24px; height: 24px; padding: 0; background: none; border: 0; border-radius: 5px; cursor: pointer; color: var(--color-text-lo); font-size: 13px; line-height: 1; }
+.cad-part__caret:disabled { cursor: default; }
+.cad-part__eye:hover, .cad-part__solo:hover { background: var(--color-panel); color: var(--color-text-hi); }
+.cad-part__solo { opacity: 0; }
+.cad-part:hover .cad-part__solo, .cad-part__solo:focus-visible { opacity: 1; }
+.cad-part__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-hi); cursor: default; }
+.cad-part--assembly .cad-part__name, .cad-part--group .cad-part__name { font-weight: 600; cursor: pointer; }
+.cad-part__count { font-weight: 400; color: var(--color-text-faint); }
+.cad-part[data-state="none"] .cad-part__name { color: var(--color-text-faint); text-decoration: line-through; }
+.cad-part[data-state="none"] .cad-part__eye { color: var(--color-text-faint); }
+.cad-part[data-state="some"] .cad-part__eye { color: #e8590c; }
+.cad-parts__more { padding: 6px 4px; font-size: 12px; color: var(--color-text-faint); }
+.cad-parts__unbuilt { display: flex; align-items: center; gap: 8px; padding: 7px 9px; font-size: 12px; color: var(--color-text-lo); background: var(--color-void-raised); border: 1px solid var(--color-line); border-radius: 8px; }
+.cad-parts__unbuilt[hidden] { display: none; }
+.cad-parts__unbuilt span { flex: 1; }
+@media (max-width: 820px) {
+  .cad-viewer-panel--parts { width: auto; max-height: 220px; }
+  .cad-section { width: min(232px, calc(100% - 20px)); }
+}
 
 /* ---- v96 · Planos de una oferta / de un proyecto (components/drawings-table.js) ---- */
 .modal--drawings { max-width: 900px; } /* la tabla de planos tiene 7 columnas + botones: la ventana se ensancha (en pantallas estrechas manda el scroll de abajo) */

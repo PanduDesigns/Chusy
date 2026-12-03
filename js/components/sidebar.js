@@ -80,7 +80,6 @@ import { updateProject, archiveProject } from "../data/projects.js";
 import { trashProject } from "../data/trash.js";
 import { offerUndoForTrash, trashFailureMessage } from "./undo-toast.js";
 import { openCustomFieldsModal } from "./custom-fields-modal.js";
-import { openEditProjectModal } from "./edit-project-modal.js";
 import { openLocation } from "./open-location.js";
 import { hasLocation, projectLocation, OPEN_LOCATION_TEXT, OPEN_LOCATION_ICON } from "../location.js";
 import { filterProjectsBySector, normalizeSectorFilter, sectorFilterPillsHtml, SECTOR_FILTER_ALL, SECTOR_FILTER_OPTIONS } from "../project-properties.js";
@@ -234,13 +233,9 @@ export function renderSidebar(container, { projects, currentProjectId, isMyTasks
       openContextMenu({
         x: e.clientX, y: e.clientY,
         items: [
-          { label: "Editar proyecto", icon: "✎", onClick: () => {
-            openEditProjectModal({ project, onSave: (data) => updateProject(project.id, data) });
-          } },
-          // v57: metadatos del proyecto (Comercial, Ubicación, versión aprobada,
-          // fechas e histórico). Solo para proyectos normales: una sección
-          // exclusiva como Ofertas no es un proyecto real y no tiene de esto.
-          ...(project.exclusive ? [] : [{ label: "Propiedades", icon: "ⓘ", onClick: () => onOpenProjectProperties(project) }]),
+          // v98: «Editar proyecto» y «Propiedades» son ahora una sola ventana (nombre, icono, color y propiedades; en una sección exclusiva
+          // como Ofertas, solo nombre, icono y color).
+          { label: "Propiedades del proyecto", icon: "ⓘ", onClick: () => onOpenProjectProperties(project) },
           // v61: «Abrir Ubicación» también desde el clic derecho, solo si el
           // proyecto tiene la Ubicación rellena en sus Propiedades (igual
           // que el botón de la barra superior, que no se pinta sin ella).

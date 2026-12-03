@@ -8,7 +8,8 @@
    Protocolo (postMessage):
      → { type: "parse", buffer: ArrayBuffer, params: object|null, providers: [{ name, base }] }      (buffer se TRANSFIERE)
      ← { type: "status", text }                                                       avance («Leyendo la geometría…»)
-     ← { type: "result", meshes: [{ name, color, position, normal, index, brep_faces }] }   (arrays tipados TRANSFERIDOS, sin copiar)
+     ← { type: "result", meshes: [{ name, color, position, normal, index, brep_faces }], root }   (arrays tipados TRANSFERIDOS, sin copiar)
+         `root` (v98): el árbol del ensamblaje `{ name, meshes: [índice en `meshes`], children: [...] }` con los índices ya corregidos
      ← { type: "error", message, fatal }       fatal=true: el lector no se pudo cargar (el llamante puede probar sin Worker)
    ============================================================================ */
 "use strict";
@@ -42,6 +43,16 @@ function loadOcct(providers) {
 const f32 = (src) => (src && src.length ? new Float32Array(src) : null);
 const u32 = (src) => new Uint32Array(src || []);
 
+// v98 · El árbol de occt-import-js (`{ name, meshes: [índices], children }`) como objeto simple, con los índices de malla corregidos.
+function simplifyTree(node, remap, depth) {
+  if (!node || depth > 200) return null;
+  const meshes = [];
+  for (const i of node.meshes || []) if (remap.has(i)) meshes.push(remap.get(i));
+  const children = [];
+  for (const c of node.children || []) { const k = simplifyTree(c, remap, depth + 1); if (k) children.push(k); }
+  return { name: node.name || "", meshes, children };
+}
+
 self.onmessage = async (ev) => {
   const msg = ev.data || {};
   if (msg.type !== "parse") return;
@@ -63,11 +74,14 @@ self.onmessage = async (ev) => {
     post({ type: "status", text: "Preparando la malla…" });
     const meshes = [];
     const transfer = [];
-    for (const m of result.meshes) {
+    const remap = new Map(); // índice en result.meshes → índice en `meshes` (se saltan las mallas vacías)
+    for (let srcIndex = 0; srcIndex < result.meshes.length; srcIndex++) {
+      const m = result.meshes[srcIndex];
       const position = f32(m && m.attributes && m.attributes.position && m.attributes.position.array);
       const index = u32(m && m.index && m.index.array);
       if (!position || index.length < 3) continue;
       const normal = f32(m.attributes.normal && m.attributes.normal.array);
+      remap.set(srcIndex, meshes.length);
       meshes.push({
         name: m.name || "",
         color: m.color || null,
@@ -79,7 +93,7 @@ self.onmessage = async (ev) => {
       transfer.push(position.buffer, index.buffer);
       if (normal && normal.length === position.length) transfer.push(normal.buffer);
     }
-    post({ type: "result", meshes }, transfer);
+    post({ type: "result", meshes, root: simplifyTree(result.root, remap, 0) }, transfer);
   } catch (e) {
     post({ type: "error", message: "No se pudo leer el archivo STEP" + (e && e.message ? ": " + e.message : "."), fatal: false });
   }

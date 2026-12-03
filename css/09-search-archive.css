@@ -46,3 +46,14 @@
 .archive-row__name { flex: 1; font-size: 13.5px; cursor: pointer; }
 .archive-row__name:hover { color: var(--color-signal-text); }
 
+
+/* ---- v98 · Archivo: cuadro de texto para filtrar los proyectos archivados ---- */
+.archive-tools { display: flex; align-items: center; gap: 10px; max-width: 640px; margin-bottom: 10px; }
+.archive-search {
+  flex: 1; min-width: 0; padding: 8px 12px; font-size: 13.5px; color: var(--color-text-hi); background: var(--color-void-raised);
+  border: 1px solid var(--color-line); border-radius: var(--radius-sm);
+}
+.archive-search:focus { outline: none; border-color: var(--color-signal); }
+.archive-tools__count { flex: none; font-size: 12px; color: var(--color-text-faint); white-space: nowrap; }
+.archive-row__code { flex: none; font-family: var(--font-mono); font-size: 11.5px; color: var(--color-text-faint); }
+.archive-empty { margin: 8px 2px; font-size: 13px; color: var(--color-text-faint); }

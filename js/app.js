@@ -1087,6 +1087,7 @@ function renderShell() {
     renderArchiveView(mainContentEl, {
       archivedProjects,
       onOpenProject: (id) => selectProject(id),
+      onOpenProperties: (project) => openProjectProperties(project), // v98: «Propiedades del proyecto» también desde el Archivo
       onUnarchive: (id) => archiveProject(id, false).then(() => showToast("Proyecto restaurado.")),
       onDelete: (id) => deleteArchivedProject(id),
     });
@@ -1309,6 +1310,7 @@ function renderProjectTopbar() {
     quickCreateEnabled,
     isAdmin: currentUser.role === "admin",
     onOpenQuickCreate: () => openQuickCreateModal({ project: currentProject, currentUser, quickCreateEnabled, teamMembers }),
+    onOpenProperties: () => openProjectProperties(currentProject), // v98: el botón «Propiedades» de la barra del proyecto
   });
 }
 
@@ -1499,7 +1501,7 @@ function getCommercialOptions() {
   return collectSuggestions(values);
 }
 
-/** "Propiedades" del menú de clic derecho de un proyecto (sidebar.js). */
+/** «Propiedades del proyecto» (v98: nombre, icono, color y propiedades en una sola ventana): clic derecho en la barra lateral y en el Archivo, y botón de la barra superior. */
 function openProjectProperties(project) {
   openProjectPropertiesModal({
     project,
@@ -1511,7 +1513,8 @@ function openProjectProperties(project) {
       taskId: "",
       getOwner: () => (project.code ? { code: project.code, name: project.name, kind: "project", folderId: project.driveFolderId || null } : { id: project.id, name: project.name }),
     },
-    onSave: (properties) => updateProject(project.id, { properties }),
+    // v98: una sola ventana con nombre, icono y color (`basics`) y las propiedades; en Ofertas (sección exclusiva) `properties` es null.
+    onSave: (properties, basics) => updateProject(project.id, { ...(properties ? { properties } : {}), ...basics }),
   });
 }
 

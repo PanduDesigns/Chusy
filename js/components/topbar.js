@@ -14,6 +14,9 @@
 // `.open-location-btn--topbar`): con texto en pantallas anchas, solo el icono
 // 📂 en las intermedias y oculto en las estrechas — siempre queda el de la
 // ficha de la oferta y el de Propiedades.
+//
+// v98: botón «ⓘ Propiedades» (con texto en pantallas anchas, solo el icono en las estrechas) que abre «Propiedades del proyecto»: el nombre, el
+// icono, el color y los datos del proyecto en una sola ventana (antes eran «Editar proyecto» y «Propiedades», solo desde el clic derecho).
 // ============================================================================
 import { escapeHtml, projectIcon } from "../utils.js";
 import { isOffersProject } from "../offers.js";
@@ -27,7 +30,7 @@ const VIEWS = [
   { id: "timeline", label: "Línea de tiempo" },
 ];
 
-export function renderTopbar(container, { project, taskCount, currentView, onViewChange, onNewTask, quickCreateEnabled, isAdmin, onOpenQuickCreate }) {
+export function renderTopbar(container, { project, taskCount, currentView, onViewChange, onNewTask, quickCreateEnabled, isAdmin, onOpenQuickCreate, onOpenProperties }) {
   const viewButtons = VIEWS.map(
     (v) => `<button class="topbar__view-btn${v.id === currentView ? " is-active" : ""}" data-view="${v.id}">${v.label}</button>`
   ).join("");
@@ -57,6 +60,7 @@ export function renderTopbar(container, { project, taskCount, currentView, onVie
     </div>
     <div class="topbar__views">${viewButtons}</div>
     ${showOpenLocation ? `<button class="btn btn--ghost btn--sm open-location-btn open-location-btn--topbar" id="btn-open-location" type="button" data-keep-label aria-label="${OPEN_LOCATION_TEXT}" title="${OPEN_LOCATION_TEXT}: ${escapeHtml(normalizeLocation(locationValue).value)}"><span aria-hidden="true">${OPEN_LOCATION_ICON}</span><span class="open-location-btn__label">${OPEN_LOCATION_TEXT}</span></button>` : ""}
+    ${onOpenProperties ? `<button class="btn btn--ghost btn--sm topbar__properties-btn" id="btn-project-properties" type="button" data-keep-label aria-label="Propiedades del proyecto" title="Propiedades del proyecto: nombre, icono, color y datos"><span aria-hidden="true">ⓘ</span><span class="topbar__properties-label">Propiedades</span></button>` : ""}
     ${isOffers ? "" : `<button class="btn btn--ghost btn--sm" id="btn-quick-create" type="button" ${canUseQuickCreate ? "" : "disabled"} title="${quickCreateTitle}">⚡ Insertar producto</button>`}
     <button class="btn btn--primary btn--sm" id="btn-new-task">+ Nueva ${noun.one}</button>
   `;
@@ -66,6 +70,8 @@ export function renderTopbar(container, { project, taskCount, currentView, onVie
   });
   const openLocationBtn = container.querySelector("#btn-open-location");
   if (openLocationBtn) openLocationBtn.addEventListener("click", () => { openLocation(locationValue, openLocationBtn); });
+  const propertiesBtn = container.querySelector("#btn-project-properties");
+  if (propertiesBtn) propertiesBtn.addEventListener("click", () => onOpenProperties());
   const quickCreateBtn = container.querySelector("#btn-quick-create");
   if (quickCreateBtn && canUseQuickCreate) quickCreateBtn.addEventListener("click", onOpenQuickCreate);
   container.querySelector("#btn-new-task").addEventListener("click", () => onNewTask());

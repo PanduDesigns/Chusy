@@ -13,7 +13,7 @@
 // ============================================================================
 import { occtResultToWorkerMeshes, workerMeshesToOcctResult } from "./cad-parse.js";
 
-export const CAD_CACHE_FORMAT = 1;
+export const CAD_CACHE_FORMAT = 2; // v98: la caché guarda también el árbol del ensamblaje (`root`); las piezas guardadas antes se leen otra vez una vez
 export const CAD_CACHE_MAX_ENTRIES = 6;
 export const CAD_CACHE_MAX_BYTES_PER_ENTRY = 160 * 1024 * 1024;
 const DB_NAME = "chusy-cad";
@@ -39,7 +39,7 @@ export async function readCadCache(key, store) {
     const data = await store.getData(key);
     if (!data || !Array.isArray(data.meshes) || !data.meshes.length) return null;
     store.touch(key, Date.now()).catch(() => {});
-    return workerMeshesToOcctResult(data.meshes);
+    return workerMeshesToOcctResult(data.meshes, data.root || null);
   } catch (e) {
     return null;
   }
@@ -52,7 +52,7 @@ export async function writeCadCache(key, result, store, { now = Date.now() } = {
     const meshes = occtResultToWorkerMeshes(result);
     const bytes = meshesByteSize(meshes);
     if (!meshes.length || bytes > CAD_CACHE_MAX_BYTES_PER_ENTRY) return false;
-    await store.put({ key, format: CAD_CACHE_FORMAT, createdAt: now, lastUsed: now, bytes }, { meshes });
+    await store.put({ key, format: CAD_CACHE_FORMAT, createdAt: now, lastUsed: now, bytes }, { meshes, root: result && result.root ? result.root : null });
     const all = (await store.listMeta()).sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0));
     for (const old of all.slice(CAD_CACHE_MAX_ENTRIES)) await store.remove(old.key);
     return true;

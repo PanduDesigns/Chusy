@@ -25,6 +25,20 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 98,
+    date: "2026-12-03",
+    title: "Visor 3D con sección y piezas de ensamblaje, filtro en el Archivo, Propiedades del proyecto unificadas y conversión a .STP en todas las subidas",
+    items: [
+      "Nuevo botón «✂️ Sección» en el visor 3D: corta la pieza con un plano (eje X, Y o Z), lo mueves con una barra y puedes invertir el lado. El interior de lo cortado se ve en naranja y puedes seguir midiendo sobre lo que queda a la vista.",
+      "En los STEP de ensamblajes aparece la pestaña «Piezas» con el árbol del conjunto: el ojo oculta o muestra una pieza, un subconjunto o todos los tornillos iguales de una vez; «◎» deja solo esa pieza; también hay buscador, «Todo», «Nada», «Invertir» y «Deshacer».",
+      "«🖱 Ocultar pieza con clic»: haces clic en una pieza del 3D y desaparece, para llegar a lo que tapa. «👁 Mostrar todo» las recupera.",
+      "Las piezas de ensamblajes que ya habías abierto se leen otra vez la primera vez (para guardar su estructura); después vuelven a abrirse al instante.",
+      "En «Archivo» hay un cuadro de texto arriba para filtrar los proyectos archivados (por nombre, ID, comercial, ubicación…).",
+      "«Editar proyecto» y «Propiedades» son ahora una sola ventana, «Propiedades del proyecto» (nombre, icono, color y datos). Se abre con clic derecho en la barra lateral y en el Archivo, y con el nuevo botón «Propiedades» de la barra superior del proyecto.",
+      "Al subir un .ipt o .iam desde «Subir piezas» del Visualizador de piezas también se crea el .STP automáticamente, igual que al adjuntarlo a una tarea (y se sube junto con la pieza).",
+    ],
+  },
+  {
     id: 97,
     date: "2026-12-01",
     title: "Chusy más ágil al abrir y más cómodo de usar: responsables por departamento, ventanas con teclado, aviso sin conexión y retoques visuales",

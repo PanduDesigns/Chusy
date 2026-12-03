@@ -13,9 +13,10 @@
 import { CAD_OCCT_PROVIDERS, parseStepBuffer, loadCadEngine } from "./cad-engine.js";
 
 /** El resultado del Worker (arrays tipados por malla) con la forma de occt-import-js. */
-export function workerMeshesToOcctResult(meshes) {
+export function workerMeshesToOcctResult(meshes, root = null) {
   return {
     success: true,
+    root: root && typeof root === "object" ? root : null, // v98: el árbol del ensamblaje (cad-assembly.js)
     meshes: (meshes || []).map((m) => ({
       name: m.name || "",
       color: m.color || null,
@@ -67,7 +68,7 @@ function runInWorker(worker, buffer, { params, onStatus, signal, providers }) {
     worker.onmessage = (ev) => {
       const msg = ev.data || {};
       if (msg.type === "status") { if (onStatus) onStatus(msg.text); }
-      else if (msg.type === "result") finish(resolve, workerMeshesToOcctResult(msg.meshes));
+      else if (msg.type === "result") finish(resolve, workerMeshesToOcctResult(msg.meshes, msg.root));
       else if (msg.type === "error") { const e = new Error(msg.message || "No se pudo leer el archivo STEP."); e.fatal = !!msg.fatal; finish(reject, e); }
     };
     worker.onerror = (ev) => { const e = new Error((ev && ev.message) || "El lector de STEP en segundo plano falló."); e.fatal = true; finish(reject, e); };

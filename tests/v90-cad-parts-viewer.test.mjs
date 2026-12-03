@@ -460,7 +460,7 @@ Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurab
     eq("botones de vista: Isométrica | Frontal | Planta | Perfil | Ajustar a pantalla", labels, ["Isométrica", "Frontal", "Planta", "Perfil", "Ajustar a pantalla"]);
     const toggles = $$("[data-toggle]").map((b) => b.textContent);
     eq("conmutadores: Aristas CAD (Edges) | Alámbrico (Wireframe) | Rejilla/Ejes", toggles, ["Aristas CAD (Edges)", "Alámbrico (Wireframe)", "Rejilla/Ejes"]);
-    eq("modos de medida y limpiar", [...$$("[data-mode]").map((b) => b.textContent), ui("clear").textContent], ["📏 Punto a Punto", "📐 Cara a Cara", "⌀ Diámetro", "🗑️ Limpiar medidas"]); // (v93: ⌀ Diámetro)
+    eq("modos de medida y limpiar", [...$$("[data-mode]:not([data-assembly])").map((b) => b.textContent), ui("clear").textContent], ["📏 Punto a Punto", "📐 Cara a Cara", "⌀ Diámetro", "🗑️ Limpiar medidas"]); // (v93: ⌀ Diámetro; v98: «Ocultar pieza con clic» es solo de ensamblajes y va aparte)
     check("Aristas CAD activas por defecto; alámbrico y rejilla apagados", $('[data-toggle="edges"]').classList.contains("is-active") && !$('[data-toggle="wireframe"]').classList.contains("is-active") && !$('[data-toggle="grid"]').classList.contains("is-active"));
     const model = () => lastScene.children.find((c) => c.name === "cad-model");
     const edgesOf = () => model().children[0].children[0];

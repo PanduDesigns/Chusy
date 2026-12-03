@@ -230,11 +230,90 @@ function createBuildContext(THREE, { edgeAngle, color, edgeColor, edgeMode }) {
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, // empuja la malla hacia atrás: las aristas se ven limpias por delante
     }),
     edgeMaterial: new THREE.LineBasicMaterial({ color: edgeColor }),
+    // v98 · materiales «invisibles»: una malla fusionada con piezas ocultas se dibuja por grupos (visibles / ocultos), ver setCadMeshesHidden
+    hiddenMaterial: new THREE.MeshBasicMaterial({ visible: false }),
+    hiddenLineMaterial: new THREE.LineBasicMaterial({ visible: false }),
+    nextSource: 0,
   };
 }
 
-/** Añade una malla de occt-import-js (o una fusión de varias) como una pieza del modelo. Devuelve cuántos triángulos tiene (0 si no se añadió). */
-function addPart(ctx, m) {
+/** Posición (en `sources`) de la malla de origen que contiene el triángulo `tri` (las mallas fusionadas van seguidas, por orden). */
+function sourceSlot(sources, tri) {
+  let lo = 0, hi = sources.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (sources[mid].tri0 <= tri) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+const sourceOfTriangle = (sources, tri) => sources[sourceSlot(sources, tri)].mesh;
+
+/** El índice de malla (del resultado de occt-import-js) al que pertenece un triángulo de una pieza del modelo. */
+export function cadMeshOfTriangle(part, tri) {
+  return sourceOfTriangle(part.sources, tri);
+}
+
+/** ¿El impacto de un rayo (`intersection` de THREE.Raycaster) cae en una pieza oculta? Raycaster no mira `visible`, así que hay que preguntarlo. */
+export function isCadHitHidden(model, intersection) {
+  if (!model || !model.hidden || !model.hidden.size || !intersection || !intersection.object) return false;
+  const part = model.parts[intersection.object.userData.partIndex];
+  if (!part || !Number.isInteger(intersection.faceIndex)) return false;
+  return model.hidden.has(cadMeshOfTriangle(part, intersection.faceIndex));
+}
+
+/** ¿Está oculta la malla de origen `meshIndex`? (para descartar caras de piezas ocultas al buscar bordes, etc.) */
+export function isCadMeshHidden(model, meshIndex) {
+  return !!(model && model.hidden && model.hidden.has(meshIndex));
+}
+
+/** Los índices de malla ya dibujados (las de la vista simplificada que no se han construido no cuentan). */
+export function builtCadMeshes(model) {
+  const out = new Set();
+  model.parts.forEach((p) => p.sources.forEach((s) => out.add(s.mesh)));
+  return out;
+}
+
+/**
+ * v98 · Oculta las mallas de origen de `hiddenSet` (Set de índices del resultado de occt-import-js) y muestra el resto.
+ * Una pieza que es una sola malla se oculta con `mesh.visible`. Una malla FUSIONADA (modelos pesados) se dibuja por grupos del mismo
+ * buffer: tramos visibles con el material normal y tramos ocultos con uno invisible, así los índices de triángulo no cambian (los clics, las
+ * caras y las medidas siguen valiendo) y el número de llamadas de dibujo solo crece con los tramos alternos.
+ */
+export function setCadMeshesHidden(model, hiddenSet) {
+  const ctx = model._ctx;
+  const hidden = new Set(hiddenSet || []);
+  model.hidden = hidden;
+  model.parts.forEach((part) => {
+    const srcs = part.sources;
+    if (srcs.length === 1) { part.mesh.visible = !hidden.has(srcs[0].mesh); return; }
+    const off = srcs.filter((s) => hidden.has(s.mesh)).length;
+    part.geometry.clearGroups();
+    part.edges.geometry.clearGroups();
+    if (off === 0) { part.mesh.visible = true; part.mesh.material = ctx.material; part.edges.material = ctx.edgeMaterial; return; }
+    if (off === srcs.length) { part.mesh.visible = false; return; }
+    part.mesh.visible = true;
+    part.mesh.material = [ctx.material, ctx.hiddenMaterial];
+    part.edges.material = [ctx.edgeMaterial, ctx.hiddenLineMaterial];
+    let a = 0;
+    while (a < srcs.length) {
+      const state = hidden.has(srcs[a].mesh) ? 1 : 0;
+      let b = a;
+      while (b + 1 < srcs.length && (hidden.has(srcs[b + 1].mesh) ? 1 : 0) === state) b++;
+      const first = srcs[a], last = srcs[b];
+      part.geometry.addGroup(first.tri0 * 3, (last.tri0 + last.triN - first.tri0) * 3, state);
+      const edgeCount = last.edge0 + last.edgeN - first.edge0;
+      if (edgeCount > 0) part.edges.geometry.addGroup(first.edge0, edgeCount, state);
+      a = b + 1;
+    }
+  });
+}
+
+/**
+ * Añade una malla de occt-import-js (o una fusión de varias) como una pieza del modelo. Devuelve cuántos triángulos tiene (0 si no se añadió).
+ * v98: `srcs` = `[{ mesh: índice de la malla en el resultado de occt-import-js, tris }]` de las mallas que forman esta (en orden): sirve para
+ * ocultar piezas sueltas aunque estén fusionadas (ver setCadMeshesHidden). Sin `srcs` es una sola malla con el siguiente índice.
+ */
+function addPart(ctx, m, srcs = null) {
   const { THREE } = ctx;
   const pos = m && m.attributes && m.attributes.position && m.attributes.position.array;
   const idx = m && m.index && m.index.array;
@@ -251,12 +330,15 @@ function addPart(ctx, m) {
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   const triCount = Math.floor(index.length / 3);
+  const sources = [];
+  let tri0 = 0;
+  (srcs && srcs.length ? srcs : [{ mesh: ctx.nextSource++, tris: triCount }]).forEach((s) => { sources.push({ mesh: s.mesh, tri0, triN: s.tris, edge0: 0, edgeN: 0 }); tri0 += s.tris; });
   const triToFace = new Uint32Array(triCount).fill(NO_FACE);
   const partFaces = [];
   splitIntoFaces(m, geometry.getAttribute("position").array, index, triCount).forEach((f) => {
     const id = ctx.faces.length;
     f.triangles.forEach((t) => { triToFace[t] = id; });
-    const face = { id, partIndex, triangles: Uint32Array.from(f.triangles), source: f.source };
+    const face = { id, partIndex, triangles: Uint32Array.from(f.triangles), source: f.source, meshIndex: sourceOfTriangle(sources, f.triangles[0]) };
     ctx.faces.push(face);
     partFaces.push(face);
   });
@@ -264,17 +346,41 @@ function addPart(ctx, m) {
   mesh.userData.partIndex = partIndex;
   const allBrep = partFaces.length > 0 && partFaces.every((f) => f.source === "brep");
   let edgeGeometry;
-  if (ctx.edgeMode === "boundary" && allBrep) {
-    edgeGeometry = new THREE.BufferGeometry();
-    edgeGeometry.setAttribute("position", new THREE.BufferAttribute(boundaryEdgePositions(geometry.getAttribute("position").array, index, partFaces), 3));
+  const posArray = geometry.getAttribute("position").array;
+  if (sources.length === 1) {
+    if (ctx.edgeMode === "boundary" && allBrep) {
+      edgeGeometry = new THREE.BufferGeometry();
+      edgeGeometry.setAttribute("position", new THREE.BufferAttribute(boundaryEdgePositions(posArray, index, partFaces), 3));
+    } else {
+      edgeGeometry = new THREE.EdgesGeometry(geometry, ctx.edgeAngle);
+    }
+    sources[0].edgeN = edgeGeometry.getAttribute("position").count;
   } else {
-    edgeGeometry = new THREE.EdgesGeometry(geometry, ctx.edgeAngle);
+    // Varias mallas fusionadas: las aristas se calculan malla a malla y se guarda qué trozo es de cuál (para poder ocultarlas).
+    const byMesh = sources.map(() => []);
+    if (allBrep) partFaces.forEach((f) => byMesh[sourceSlot(sources, f.triangles[0])].push(f));
+    const chunks = sources.map((src, k) => {
+      if (allBrep && ctx.edgeMode === "boundary") return boundaryEdgePositions(posArray, index, byMesh[k]);
+      const sub = new THREE.BufferGeometry();
+      sub.setAttribute("position", geometry.getAttribute("position"));
+      sub.setIndex(new THREE.BufferAttribute(index.subarray(src.tri0 * 3, (src.tri0 + src.triN) * 3), 1));
+      const eg = new THREE.EdgesGeometry(sub, ctx.edgeAngle);
+      const out = Float32Array.from(eg.getAttribute("position").array);
+      eg.dispose(); sub.dispose();
+      return out;
+    });
+    const total = chunks.reduce((n, c) => n + c.length, 0);
+    const all = new Float32Array(total);
+    let off = 0;
+    chunks.forEach((c, k) => { all.set(c, off); sources[k].edge0 = off / 3; sources[k].edgeN = c.length / 3; off += c.length; });
+    edgeGeometry = new THREE.BufferGeometry();
+    edgeGeometry.setAttribute("position", new THREE.BufferAttribute(all, 3));
   }
   const edges = new THREE.LineSegments(edgeGeometry, ctx.edgeMaterial);
   edges.userData.isCadEdges = true;
   mesh.add(edges);
   ctx.group.add(mesh);
-  ctx.parts.push({ mesh, edges, geometry, triToFace });
+  ctx.parts.push({ mesh, edges, geometry, triToFace, sources });
   return triCount;
 }
 
@@ -288,13 +394,27 @@ function finishModel(ctx) {
   const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
   const center = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
   const radius = Math.sqrt(size[0] ** 2 + size[1] ** 2 + size[2] ** 2) / 2 || 1;
-  return { group, parts, faces, bounds: { min, max, size, center, radius }, _ctx: ctx };
+  return { group, parts, faces, bounds: { min, max, size, center, radius }, material: ctx.material, hidden: new Set(), _ctx: ctx };
 }
 
-/** Las mallas de un plan convertidas en lo que se construye: cada grupo es una malla (o la fusión de varias). */
-function* plannedMeshes(occtResult, groups) {
+/**
+ * Las mallas de un plan convertidas en lo que se construye: cada grupo es una malla (o la fusión de varias).
+ * Rinde `{ mesh, srcs }`; `srcs` dice de qué mallas del STEP viene (v98), con el mismo filtro que mergeOcctMeshes.
+ */
+function* plannedParts(occtResult, groups) {
   const meshes = (occtResult && occtResult.meshes) || [];
-  for (const g of groups) yield g.length === 1 ? meshes[g[0]] : mergeOcctMeshes(g.map((i) => meshes[i]));
+  const trisOf = (m) => (m && m.index && m.index.array ? Math.floor(m.index.array.length / 3) : 0);
+  for (const g of groups) {
+    if (g.length === 1) { yield { mesh: meshes[g[0]], srcs: [{ mesh: g[0], tris: trisOf(meshes[g[0]]) }] }; continue; }
+    const usable = g.filter((i) => { const m = meshes[i]; return m && m.attributes && m.attributes.position && m.attributes.position.array && m.index && m.index.array; });
+    yield { mesh: mergeOcctMeshes(g.map((i) => meshes[i])), srcs: usable.map((i) => ({ mesh: i, tris: trisOf(meshes[i]) })) };
+  }
+}
+
+/** Sin plan: una pieza por cada malla del STEP, con su índice como malla de origen. */
+function* plainParts(occtResult) {
+  const meshes = (occtResult && occtResult.meshes) || [];
+  for (let i = 0; i < meshes.length; i++) yield { mesh: meshes[i], srcs: [{ mesh: i, tris: meshes[i] && meshes[i].index && meshes[i].index.array ? Math.floor(meshes[i].index.array.length / 3) : 0 }] };
 }
 
 /**
@@ -307,8 +427,7 @@ function* plannedMeshes(occtResult, groups) {
  */
 export function buildCadModel(THREE, occtResult, { edgeAngle = 25, color = 0xb7c1cc, edgeColor = 0x1e2a36, plan = null } = {}) {
   const ctx = createBuildContext(THREE, { edgeAngle, color, edgeColor, edgeMode: plan ? plan.edgeMode : "angle" });
-  const source = plan ? plannedMeshes(occtResult, plan.groups) : ((occtResult && occtResult.meshes) || []);
-  for (const m of source) addPart(ctx, m);
+  for (const part of plan ? plannedParts(occtResult, plan.groups) : plainParts(occtResult)) addPart(ctx, part.mesh, part.srcs);
   return finishModel(ctx);
 }
 
@@ -320,12 +439,12 @@ export async function buildCadModelAsync(THREE, occtResult, { edgeAngle = 25, co
   const ctx = createBuildContext(THREE, { edgeAngle, color, edgeColor, edgeMode: plan ? plan.edgeMode : "angle" });
   const meshes = (occtResult && occtResult.meshes) || [];
   const total = plan ? plan.groups.length : meshes.length;
-  const source = plan ? plannedMeshes(occtResult, plan.groups) : meshes;
+  const source = plan ? plannedParts(occtResult, plan.groups) : plainParts(occtResult);
   let done = 0;
   let sliceStart = Date.now();
-  for (const m of source) {
+  for (const part of source) {
     if (isCancelled && isCancelled()) { const e = new Error("Cancelado"); e.name = "AbortError"; throw e; }
-    addPart(ctx, m);
+    addPart(ctx, part.mesh, part.srcs);
     done++;
     if (Date.now() - sliceStart >= sliceMs) {
       if (onProgress) onProgress(done, total);
@@ -347,9 +466,9 @@ export async function extendCadModel(THREE, model, occtResult, groups, { onProgr
   const before = ctx.parts.length;
   let done = 0;
   let sliceStart = Date.now();
-  for (const m of plannedMeshes(occtResult, groups)) {
+  for (const part of plannedParts(occtResult, groups)) {
     if (isCancelled && isCancelled()) { const e = new Error("Cancelado"); e.name = "AbortError"; throw e; }
-    addPart(ctx, m);
+    addPart(ctx, part.mesh, part.srcs);
     done++;
     if (Date.now() - sliceStart >= sliceMs) {
       if (onProgress) onProgress(done, groups.length);
@@ -358,6 +477,7 @@ export async function extendCadModel(THREE, model, occtResult, groups, { onProgr
     }
   }
   if (onProgress) onProgress(groups.length, groups.length);
+  setCadMeshesHidden(model, model.hidden); // las piezas nuevas respetan lo que ya estaba oculto
   ctx.group.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(ctx.group);
   model.bounds = {

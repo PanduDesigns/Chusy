@@ -155,8 +155,8 @@ const cache = await import("../js/cad-cache.js");
       put: async (m, d) => { meta.set(m.key, m); data.set(m.key, d); }, touch: async (k, ts) => { const m = meta.get(k); if (m) m.lastUsed = ts; },
       remove: async (k) => { meta.delete(k); data.delete(k); }, listMeta: async () => [...meta.values()], clear: async () => { meta.clear(); data.clear(); } };
   };
-  eq("clave de caché: Drive por id (no depende del nombre ni de la fecha)", cache.cadCacheKey({ id: "D1", name: "a.step", size: 10, lastModified: 5, tess: "fast" }), "1|fast|D1|10|0");
-  eq("clave de caché: archivo local por nombre, tamaño y fecha", cache.cadCacheKey({ name: "a.step", size: 10, lastModified: 5 }), "1|normal|a.step|10|5");
+  eq("clave de caché: Drive por id (no depende del nombre ni de la fecha)", cache.cadCacheKey({ id: "D1", name: "a.step", size: 10, lastModified: 5, tess: "fast" }), `${cache.CAD_CACHE_FORMAT}|fast|D1|10|0`);
+  eq("clave de caché: archivo local por nombre, tamaño y fecha", cache.cadCacheKey({ name: "a.step", size: 10, lastModified: 5 }), `${cache.CAD_CACHE_FORMAT}|normal|a.step|10|5`);
   check("clave de caché: otro teselado o tamaño → otra clave", cache.cadCacheKey({ id: "D1", size: 1, tess: "fast" }) !== cache.cadCacheKey({ id: "D1", size: 1, tess: "normal" }) && cache.cadCacheKey({ id: "D1", size: 1 }) !== cache.cadCacheKey({ id: "D1", size: 2 }));
   const st = memStore();
   eq("caché vacía → null", await cache.readCadCache("k", st), null);

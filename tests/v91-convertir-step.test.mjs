@@ -33,7 +33,7 @@ const cad = await import("../js/cad-viewer.js");
   const fa = read("js/components/file-attachments.js"), tm = read("js/components/task-modal.js"), as = read("js/components/cad-upload-assistant.js");
   const vm = read("js/components/cad-viewer-modal.js"), pvv = read("js/views/parts-viewer-view.js");
   check("adjuntos, visor y vista de piezas ya no usan getLocation ni projectLocation", !/getLocation|projectLocation/.test(fa + vm + pvv + as) && !/currentFolderLocation/.test(tm));
-  check("el asistente no pide ninguna carpeta y la conversión manda nombre, tamaño y fecha del File", !/data-cad="location"/.test(as) && /fileName: file\.name, size: file\.size, lastModified: file\.lastModified/.test(fa));
+  check("el asistente no pide ninguna carpeta y la conversión manda nombre, tamaño y fecha del File", !/data-cad="location"/.test(as) && /fileName: file\.name, size: file\.size, lastModified: file\.lastModified/.test(read("js/components/step-auto-flow.js")));
   check("el visor manda el tamaño del adjunto al convertir", /fileName: nativeName, size: nativeAtt\.size/.test(vm));
 }
 

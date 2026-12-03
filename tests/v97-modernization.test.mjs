@@ -452,7 +452,7 @@ const html = read("index.html");
   check("package.json y package-lock.json: versión ≥ 97, la misma, y a la par con el ?v= de index.html", major("package.json") >= 97 && JSON.parse(read("package.json")).version === JSON.parse(read("package-lock.json")).version && major("package.json") === linkVersions[0]);
   const { RELEASES } = await import("../js/whats-new.js");
   const r97 = RELEASES.find((r) => r.id === 97);
-  check("Novedades: entrada id 97 con fecha, título y frases, y es la más reciente", !!r97 && RELEASES[0].id === 97 && /^\d{4}-\d{2}-\d{2}$/.test(r97.date) && r97.title.length > 10 && r97.items.length >= 3 && r97.items.every((t) => t.length > 20));
+  check("Novedades: entrada id 97 con fecha, título y frases, y no es posterior a la más reciente", !!r97 && RELEASES[0].id >= 97 && /^\d{4}-\d{2}-\d{2}$/.test(r97.date) && r97.title.length > 10 && r97.items.length >= 3 && r97.items.every((t) => t.length > 20));
   check("Novedades: los ids siguen estrictamente descendentes (sin repetir)", RELEASES.every((r, i) => i === 0 || r.id < RELEASES[i - 1].id));
   const readme = read("README.md");
   check("README: historial v96 → v97 (Chusy-97.zip) y la sección 3.28 (v97)", /v96 → v97 \(Chusy-97\.zip\)/.test(readme) && /### 3\.28 [^\n]*\(v97\)/.test(readme));

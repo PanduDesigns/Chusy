@@ -216,8 +216,9 @@ globalThis.__fb = { collections: {}, sets: [], hooks: {} };
   // La conversión de oferta NO cambia el icono al tocar el Sector en «Propiedades» de un proyecto ya creado (no hay selector)
   const { openProjectPropertiesModal } = await import("../js/components/project-properties-modal.js");
   openProjectPropertiesModal({ project: { id: "p1", name: "P", properties: { sector: "Industria" } }, onSave() {}, getCommercialOptions: () => [] });
-  change($("#pp-sector"), "Automoción"); // no debe fallar sin selector
-  check("«Propiedades» de un proyecto existente cambia de Sector sin selector de icono y sin errores", !$("#pp-appearance"));
+  const iconBefore = $("#pp-appearance .project-badge").textContent;
+  change($("#pp-sector"), "Automoción"); // v98: en un proyecto ya creado el icono NO sigue al sector
+  check("«Propiedades del proyecto» de un proyecto existente cambia de Sector sin tocar su icono y sin errores", !!$("#pp-appearance") && $("#pp-appearance .project-badge").textContent === iconBefore);
   document.querySelector("#pp-cancel").click();
 }
 
@@ -278,7 +279,7 @@ globalThis.__fb = { collections: {}, sets: [], hooks: {} };
   const app = read("js/app.js");
   check("app.js (línea de tiempo global) y task-filters.js/orders.js usan el icono efectivo, no p.icon", /icon:\s*effectiveProjectIcon\(p\)/.test(app) && /icon:\s*effectiveProjectIcon\(p\)/.test(read("js/task-filters.js")) && /projectIcon:\s*effectiveProjectIcon\(project\)/.test(read("js/orders.js")));
   check("el resto de pintores (barra lateral, cabecera, Métricas, Mis tareas, selección múltiple) ya usan projectIcon()/projectBadgeHtml()", ["js/components/sidebar.js", "js/components/topbar.js", "js/views/metrics-view.js", "js/views/my-tasks-view.js", "js/components/bulk-toolbar.js"].every((f) => /projectIcon|projectBadgeHtml/.test(read(f))));
-  check("«Editar proyecto» parte del icono efectivo (si no, un proyecto de Automoción sin icono se editaría con la carpeta)", /effectiveProjectIcon\(project\)/.test(read("js/components/edit-project-modal.js")));
+  check("«Editar proyecto» parte del icono efectivo (si no, un proyecto de Automoción sin icono se editaría con la carpeta)", /effectiveProjectIcon\(project\)/.test(read("js/components/project-properties-modal.js")));
 }
 
 // ---------------------------------------------------------------- 5) migración carpeta → coche

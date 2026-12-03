@@ -30,11 +30,17 @@
 // a Drive: drawings-table.js). Al convertir una oferta, ahí se elige cuál de los planos está verificado; si
 // se acepta sin completarlo, el proyecto enseña una alerta hasta que se complete desde «Propiedades».
 //
+// v98: «Editar proyecto» (nombre, icono y color) y «Propiedades» eran dos ventanas con informaciones que van juntas: ahora hay UNA, «Propiedades del
+// proyecto», con el nombre, el icono y el color arriba y todo lo demás debajo (el edit-project-modal.js de antes ya no existe). Se abre desde el clic
+// derecho del proyecto (barra lateral y Archivo) y desde el botón «Propiedades» de la barra superior del proyecto. `onSave(properties, basics)`
+// recibe `basics = { name, icon?, color? }` (icono y color solo si se cambiaron). Las secciones exclusivas (Ofertas) no tienen propiedades: ahí
+// sale solo lo básico (`openBasicsModal`, `onSave(null, { name, icon, color })`).
+//
 // v70: arriba del todo se ve el ID del proyecto (solo lectura, se copia con un
 // clic; ver project-codes.js). Al convertir una oferta se enseña el ID que el
 // proyecto va a HEREDAR de ella.
 // ============================================================================
-import { el, escapeHtml, uid, showToast, toDateInputValue } from "../utils.js";
+import { el, escapeHtml, uid, showToast, toDateInputValue, effectiveProjectIcon } from "../utils.js";
 import { attachTextSuggest } from "./text-suggest.js";
 import { mountAppearancePicker, CURATED_ICONS, PROJECT_COLORS, defaultIconForSector } from "./project-appearance-picker.js";
 import { createOpenLocationButton, createSuggestLocationControls } from "./open-location.js";
@@ -74,7 +80,7 @@ function dateFieldHtml(key, value) {
  * `onSubmit({ name, properties })` hace el guardado de verdad; si lanza
  * un error el formulario se queda abierto y avisa.
  */
-function openPropertiesForm({ title, intro, nameField, appearanceField, confirmLabel, initial, getCommercialOptions, onSubmit, idInfo, folderName = "", drawingsEnv = null }) {
+function openPropertiesForm({ title, intro, nameField, appearanceField, confirmLabel, initial, getCommercialOptions, onSubmit, idInfo, folderName = "", drawingsEnv = null, isEdit = false }) {
   const root = document.getElementById("modal-root");
   const state = normalizeProperties(initial);
   let dirty = false;
@@ -89,7 +95,7 @@ function openPropertiesForm({ title, intro, nameField, appearanceField, confirmL
         </div>
         <div class="modal__body">
           ${intro ? `<p class="field__hint" style="margin:0;">${escapeHtml(intro)}</p>` : ""}
-          ${!nameField && state.sourceOfferId ? `<p class="field__hint" style="margin:0;">Procede de la oferta «${escapeHtml(state.sourceOfferTitle)}».</p>` : ""}
+          ${(!nameField || isEdit) && state.sourceOfferId ? `<p class="field__hint" style="margin:0;">Procede de la oferta «${escapeHtml(state.sourceOfferTitle)}».</p>` : ""}
           ${idInfo ? `<div class="props-id"><span class="field__label">${escapeHtml(idInfo.label)}</span>${idInfo.code ? idChipHtml(idInfo.code, idInfo.what) : idPendingHtml(idInfo.pendingText)}</div>` : ""}
           ${nameField ? `
           <label class="field">
@@ -205,7 +211,7 @@ function openPropertiesForm({ title, intro, nameField, appearanceField, confirmL
   if (nameInputEl) nameInputEl.addEventListener("input", suggestLocation.refresh);
   ubicacionInput.addEventListener("input", (e) => { state.ubicacion = e.target.value; markDirty(); openLocationButton.refresh(); });
   let appearancePicker = null; // v87: el selector de icono (solo al convertir una oferta), para avisarle del cambio de Sector
-  overlay.querySelector("#pp-sector").addEventListener("change", (e) => { state.sector = e.target.value; markDirty(); if (appearancePicker) appearancePicker.applySector(state.sector); });
+  overlay.querySelector("#pp-sector").addEventListener("change", (e) => { state.sector = e.target.value; markDirty(); if (appearancePicker && !isEdit) appearancePicker.applySector(state.sector); });
   overlay.querySelector("#pp-approvedVersion").addEventListener("input", (e) => { state.approvedVersion = e.target.value; markDirty(); });
   PROPERTY_DATE_FIELDS.forEach(({ key }) => {
     overlay.querySelector(`#pp-${key}`).addEventListener("change", (e) => { state[key] = e.target.value || null; markDirty(); });
@@ -317,7 +323,9 @@ function openPropertiesForm({ title, intro, nameField, appearanceField, confirmL
     confirmBtn.disabled = true;
     confirmBtn.textContent = "Guardando…";
     try {
-      await onSubmit({ name, properties: propertiesForSave(state), ...(appearance ? { icon: appearance.icon, color: appearance.color } : {}) });
+      // Al editar un proyecto ya creado, el icono y el color solo se mandan si se cambiaron (así un proyecto de Automoción sin icono propio sigue el de su sector).
+      const appearanceChanged = appearance && (!isEdit || appearance.icon !== (appearanceField.icon || CURATED_ICONS[0]) || appearance.color !== (appearanceField.color || PROJECT_COLORS[0]));
+      await onSubmit({ name, properties: propertiesForSave(state), ...(appearanceChanged ? { icon: appearance.icon, color: appearance.color } : {}) });
       dirty = false;
       savedOk = true;
       if (drawingsSection) drawingsSection.finalizeSaved(); // v96: lo sustituido o quitado ya guardado → papelera de Drive
@@ -335,22 +343,83 @@ function openPropertiesForm({ title, intro, nameField, appearanceField, confirmL
 }
 
 /**
- * «Propiedades» de un proyecto ya existente. `onSave(properties)` recibe el
- * objeto ya limpio, listo para escribir en `projects/{id}.properties`.
+ * «Propiedades del proyecto» (v98: nombre, icono y color + las propiedades). `onSave(properties, basics)`: `properties` es el objeto ya limpio,
+ * listo para escribir en `projects/{id}.properties`, y `basics` = `{ name, icon?, color? }` (icono y color solo si se cambiaron).
+ * Una sección exclusiva (Ofertas) no tiene propiedades: sale solo lo básico y `properties` es `null`.
  */
 export function openProjectPropertiesModal({ project, onSave, getCommercialOptions, drawingsEnv }) {
+  if (project.exclusive) { openBasicsModal({ project, onSave: (basics) => onSave(null, basics) }); return; }
   openPropertiesForm({
     drawingsEnv: drawingsEnv ? { ...drawingsEnv, intro: "Para dar por bueno el plano verificado hacen falta tres cosas: quién lo verificó, cuándo y su documento." } : null,
-    title: `Propiedades — ${project.name}`,
+    title: `Propiedades del proyecto — ${project.name}`,
+    isEdit: true,
+    nameField: { value: project.name },
+    appearanceField: { icon: effectiveProjectIcon(project) || project.icon, color: project.color }, // v87: un proyecto de Automoción sin icono propio parte del coche
     initial: project.properties,
-    idInfo: project.exclusive ? null : { label: "ID del proyecto", code: project.code || "", what: "proyecto", pendingText: "Sin ID todavía" },
+    idInfo: { label: "ID del proyecto", code: project.code || "", what: "proyecto", pendingText: "Sin ID todavía" },
     confirmLabel: "Guardar",
     folderName: project.name,
     getCommercialOptions,
-    onSubmit: async ({ properties }) => {
-      await onSave(properties);
-      showToast("Propiedades guardadas.");
+    onSubmit: async ({ name, properties, icon, color }) => {
+      await onSave(properties, { name, ...(icon !== undefined ? { icon, color } : {}) });
+      showToast("Proyecto guardado.");
     },
+  });
+}
+
+/** Lo básico (nombre, icono y color) de una sección exclusiva como Ofertas, que no tiene propiedades. `onSave({ name, icon, color })`. */
+function openBasicsModal({ project, onSave }) {
+  const root = document.getElementById("modal-root");
+  let appearance = { icon: effectiveProjectIcon(project) || project.icon, color: project.color };
+  const overlay = el(`
+    <div class="modal-overlay">
+      <div class="modal modal--sm">
+        <div class="modal__header">
+          <h3 style="font-size:16px;">Propiedades — ${escapeHtml(project.name)}</h3>
+          <button class="modal__close" id="close" type="button">✕</button>
+        </div>
+        <div class="modal__body">
+          <label class="field">
+            <span class="field__label">Nombre</span>
+            <input class="field__input" id="p-name" type="text" value="${escapeHtml(project.name)}" autofocus>
+          </label>
+          <div class="field">
+            <span class="field__label">Icono y color</span>
+            <div id="p-appearance"></div>
+          </div>
+        </div>
+        <div class="modal__footer">
+          <button class="btn btn--ghost" id="cancel" type="button">Cancelar</button>
+          <button class="btn btn--primary" id="save" type="button" style="margin-left:auto;">Guardar</button>
+        </div>
+      </div>
+    </div>
+  `);
+  root.appendChild(overlay);
+  mountAppearancePicker(overlay.querySelector("#p-appearance"), {
+    icon: effectiveProjectIcon(project) || project.icon,
+    color: project.color,
+    onChange: (a) => { appearance = a; },
+  });
+  function close() { document.removeEventListener("keydown", onKeydown); overlay.remove(); }
+  function onKeydown(e) { if (e.key === "Escape") close(); }
+  document.addEventListener("keydown", onKeydown);
+  overlay.querySelector("#close").addEventListener("click", close);
+  overlay.querySelector("#cancel").addEventListener("click", close);
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+  overlay.querySelector("#save").addEventListener("click", async () => {
+    const name = overlay.querySelector("#p-name").value.trim();
+    if (!name) { overlay.querySelector("#p-name").focus(); return; }
+    const saveBtn = overlay.querySelector("#save");
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Guardando…";
+    try {
+      await onSave({ name, icon: appearance.icon, color: appearance.color });
+      close();
+    } catch (e) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Guardar";
+    }
   });
 }
 
@@ -366,7 +435,7 @@ export function openOfferConversionModal({ offer, offersProject, today, onConfir
   openPropertiesForm({
     title: "Convertir oferta en proyecto",
     intro:
-      "Se creará un proyecto nuevo con los datos de la oferta. Revisa las propiedades antes de crearlo — podrás cambiarlas más tarde con «Propiedades» (clic derecho sobre el proyecto). La oferta se marcará como completada y quedará enlazada al proyecto.",
+      "Se creará un proyecto nuevo con los datos de la oferta. Revisa las propiedades antes de crearlo — podrás cambiarlas más tarde con «Propiedades del proyecto» (clic derecho sobre el proyecto o el botón de su barra superior). La oferta se marcará como completada y quedará enlazada al proyecto.",
     nameField: { value: name },
     drawingsEnv: drawingsEnv ? { ...drawingsEnv, intro: "Esta oferta tiene planos y pasan todos al proyecto. Marca cuál es el plano verificado, indica quién lo verificó y cuándo, y sube el documento. Si lo dejas sin completar, el proyecto avisará hasta que lo completes." } : null,
     // v87: si la oferta es de Automoción, el icono de partida es el coche (no la carpeta).

@@ -260,7 +260,7 @@ const sbBase = (over = {}) => ({
 
   // «Propiedades» de un proyecto ya creado NO lleva el selector
   openProjectPropertiesModal({ project: { id: "p1", name: "Proyecto", properties: {} }, onSave() {}, getCommercialOptions: () => [] });
-  check("«Propiedades» de un proyecto existente no incluye el selector (eso es «Editar proyecto»)", !$("#pp-appearance") && !$("#pp-appearance-field"));
+  check("«Propiedades del proyecto» de un proyecto existente SÍ incluye nombre y selector de icono y color (v98: unificado con «Editar proyecto»)", !!$("#pp-appearance") && !!$("#pp-appearance-field") && !!$("#pp-name"));
   document.querySelector("#pp-cancel").click();
 
   // La escritura: convertOfferToProject → createProject (addDoc) con icon y color

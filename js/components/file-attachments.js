@@ -38,12 +38,9 @@ import {
 import { isAbortError } from "../drive-storage.js";
 import { makeThumbnailBlob } from "../drive-thumbs.js";
 import { openFilePreview, downloadAttachment } from "./file-preview.js";
-import { isCadFileName, partitionUploadBatch } from "../cad-viewer.js";
+import { isCadFileName } from "../cad-viewer.js";
 import { openCadViewerModal, closeCadViewerModal } from "./cad-viewer-modal.js";
-import { openCadUploadAssistant } from "./cad-upload-assistant.js";
-import { startStepConversion, describeStepStatus, getStepAutoMode, setStepAutoMode, isStepHelperPlatform } from "../step-bridge.js";
-import { createConversionNotice } from "./step-convert-tray.js";
-import { launchStepUrl } from "./convert-step-launcher.js";
+import { createStepAutoFlow } from "./step-auto-flow.js"; // v98: la conversión a STP de un .ipt/.iam es la misma en todos los sitios de subida
 
 const MAX_PARALLEL = 2;
 
@@ -86,8 +83,12 @@ export function createFileAttachments({
   const thumbUrls = new Map(); // thumbId → dirección blob: ya descargada
   let active = 0;
   let destroyed = false;
-  let assistant = null; // v90: la pregunta de la primera vez (conversión automática) abierta
-  const conversions = new Set(); // v92: conversiones automáticas a STP en curso (se cancelan al cerrar)
+  // v90/v92/v98: la pregunta de la primera vez y la conversión automática a STP (se cancelan al cerrar) viven en step-auto-flow.js
+  const stepFlow = createStepAutoFlow({
+    enqueue: (f) => enqueue(f),
+    getKnown: () => driveItems().concat(uploads.map((u) => ({ name: u.name }))),
+    labels: { target: "a la tarea" },
+  });
 
   const driveItems = () => (getAttachments() || []).filter(isDriveAttachment);
 
@@ -218,63 +219,8 @@ export function createFileAttachments({
   function addFiles(files) {
     if (!storage.isEnabled()) return;
     // v92: el .ipt/.iam sube YA; si le falta su .STEP/.STP gemelo (ni en este lote ni ya adjunto), el STP se crea solo en tu PC
-    // y se sube en cuanto está listo. La primera vez se pregunta una vez si se quiere así (o nunca).
-    const known = driveItems().concat(uploads.map((u) => ({ name: u.name })));
-    const { ready, needsStep } = partitionUploadBatch(files, known);
-    ready.forEach((f) => enqueue(f));
-    if (!needsStep.length) return;
-    const mode = isStepHelperPlatform() ? getStepAutoMode() : "off";
-    if (mode === "ask") { askForStep(needsStep); return; }
-    needsStep.forEach((f) => { enqueue(f); if (mode === "on") convertAutomatically(f); });
-  }
-
-  /** La pregunta de la primera vez: activar la conversión automática, subir solo el nativo esta vez, o no convertir nunca. */
-  function askForStep(natives) {
-    const handle = openCadUploadAssistant({ files: natives });
-    if (handle.merged) return;
-    assistant = handle;
-    handle.result.then(({ action, files: asked }) => {
-      if (assistant === handle) assistant = null;
-      if (destroyed || action === "cancel") return;
-      if (action === "enable") setStepAutoMode("on");
-      if (action === "disable") setStepAutoMode("off");
-      asked.forEach((f) => { enqueue(f); if (action === "enable") convertAutomatically(f); });
-    });
-  }
-
-  /** Crea el STP de un .ipt/.iam con el ayudante de Windows y, en cuanto llega, lo sube a la tarea. */
-  function convertAutomatically(file) {
-    const notice = createConversionNotice(file.name);
-    notice.update(describeStepStatus({ status: "launching" }));
-    const job = startStepConversion({
-      fileName: file.name, size: file.size, lastModified: file.lastModified, launch: launchStepUrl,
-      onStatus: (st) => notice.update(describeStepStatus(st)),
-    });
-    conversions.add(job);
-    job.promise.then((res) => {
-      conversions.delete(job);
-      if (res.ok) {
-        notice.success(`${res.file.name} creado: se sube a la tarea.`);
-        if (!destroyed) addFiles([res.file]);
-        return;
-      }
-      if (res.reason === "cancelled") { notice.close(); return; }
-      notice.fail(res.message, [
-        ...(res.reason === "unsupported" ? [] : [{ label: "Reintentar", onClick: () => { if (!destroyed) convertAutomatically(file); } }]),
-        { label: "Subir el .STP a mano", onClick: () => pickStepManually() },
-      ]);
-    });
-  }
-
-  function pickStepManually() {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".step,.stp";
-    input.multiple = true;
-    input.style.display = "none";
-    input.addEventListener("change", () => { const picked = Array.from(input.files || []); input.remove(); if (!destroyed) addFiles(picked); });
-    document.body.appendChild(input);
-    input.click();
+    // y se sube en cuanto está listo (step-auto-flow.js). La primera vez se pregunta una vez si se quiere así (o nunca).
+    stepFlow.addFiles(files);
   }
 
   function pump() {
@@ -562,9 +508,7 @@ export function createFileAttachments({
     },
     destroy() {
       destroyed = true;
-      if (assistant) { assistant.close(); assistant = null; }
-      conversions.forEach((job) => job.cancel());
-      conversions.clear();
+      stepFlow.destroy();
       closeCadViewerModal();
       container.removeEventListener("click", onContainerClick);
       container.removeEventListener("keydown", onContainerKeydown);
