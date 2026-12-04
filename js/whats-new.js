@@ -25,6 +25,15 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 99,
+    date: "2026-12-04",
+    title: "La animación del logo de Chusy da la bienvenida en la pantalla de acceso",
+    items: [
+      "Al abrir Chusy sin sesión iniciada, el logo se dibuja con su animación (la cinta que forma la «C», «CHUSY» y «GESTIÓN DE TAREAS») en la parte de arriba de la tarjeta de acceso. Se ve una sola vez y se queda en el logo completo.",
+      "Si tu equipo tiene activado «reducir movimiento», verás directamente el logo final, sin animación.",
+    ],
+  },
+  {
     id: 98,
     date: "2026-12-03",
     title: "Visor 3D con sección y piezas de ensamblaje, filtro en el Archivo, Propiedades del proyecto unificadas y conversión a .STP en todas las subidas",

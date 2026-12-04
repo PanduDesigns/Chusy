@@ -4,7 +4,7 @@
 //  3) Worker + lectura + caché: el árbol del STEP llega con los índices corregidos y se guarda.
 //  4) Modelo (Three.js real, ensamblaje de ejemplo): ocultar mallas sueltas y fusionadas, aristas por malla y mapeo triángulo → malla.
 //  5) Visor completo con jsdom: ✂️ Sección, pestaña «Piezas», ojo, solo, deshacer, ocultar con clic y medir solo lo que se ve.
-//  6) Entrega: ?v=98, package.json, Novedades, CSS, README y node scripts/check-integrity.mjs.
+//  6) Entrega: ?v=N (≥ 98), package.json, Novedades, CSS, README y node scripts/check-integrity.mjs.
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -375,11 +375,12 @@ if (THREE && occt) {
 {
   const idx = read("index.html");
   const linkVersions = [...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => Number(m[1]));
-  eq("index.html: los 15 <link> con el mismo ?v=98", [new Set(linkVersions).size, linkVersions.length, linkVersions[0]], [1, 15, 98]);
-  eq("package.json y package-lock.json: 98.0.0", [JSON.parse(read("package.json")).version, JSON.parse(read("package-lock.json")).version], ["98.0.0", "98.0.0"]);
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 98; la entrega actual la fija v99-auth-intro.test.mjs)", [new Set(linkVersions).size, linkVersions.length, linkVersions[0] >= 98], [1, 15, true]);
+  const pkgMajor = (f) => parseInt(JSON.parse(read(f)).version, 10);
+  check("package.json y package-lock.json: versión ≥ 98 y la misma", pkgMajor("package.json") >= 98 && JSON.parse(read("package.json")).version === JSON.parse(read("package-lock.json")).version);
   const { RELEASES } = await import("../js/whats-new.js");
   const r = RELEASES.find((x) => x.id === 98);
-  check("Novedades: entrada 98 mayor que la 97, con fecha, título y frases que hablan de sección, piezas y ocultar", !!r && r.id > RELEASES.find((x) => x.id === 97).id && RELEASES[0].id === 98 && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && ["Sección", "Piezas", "Ocultar"].every((w) => JSON.stringify(r).includes(w)) && r.items.every((t) => t.length > 20));
+  check("Novedades: entrada 98 mayor que la 97, con fecha, título y frases que hablan de sección, piezas y ocultar", !!r && r.id > RELEASES.find((x) => x.id === 97).id && RELEASES[0].id >= 98 && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && ["Sección", "Piezas", "Ocultar"].every((w) => JSON.stringify(r).includes(w)) && r.items.every((t) => t.length > 20));
   const css7 = read("css/07-modals.css");
   check("CSS: panel de sección, pestañas y árbol de piezas", [".cad-section", ".cad-section__slider", ".cad-viewer-tab", ".cad-parts__tree", ".cad-part[data-state=\"none\"]", ".cad-viewer-panel--parts"].every((c) => css7.includes(c)));
   const vm = read("js/components/cad-viewer-modal.js");

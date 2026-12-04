@@ -46,8 +46,16 @@
   padding: 36px 32px 32px;
   box-shadow: var(--shadow-raised);
 }
-.auth-brand { display: flex; justify-content: center; margin-bottom: 14px; }
-.auth-brand__logo { width: 188px; height: auto; display: block; }
+/* v99: el logo es la animación de entrada (js/auth-intro.js) a todo lo ancho de la parte de arriba de la tarjeta. Su primer fotograma es un gris liso, y la
+   caja tiene ese mismo gris: así el logo aparece sin saltos al estar lista la imagen (y la altura se reserva desde el principio, sin que la tarjeta «dé un salto»). */
+.auth-brand {
+  margin: -36px -32px 18px; aspect-ratio: 16 / 9; overflow: hidden; position: relative;
+  background: #EFEDEF; border-bottom: 1px solid var(--color-line);
+  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+}
+.auth-brand__logo { width: 100%; height: 100%; display: block; object-fit: cover; opacity: 0; transition: opacity 0.35s ease; }
+.auth-brand__logo.is-ready { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .auth-brand__logo { transition: none; } }
 .auth-brand__dot {
   width: 7px; height: 7px; border-radius: 50%;
   background: var(--color-signal);

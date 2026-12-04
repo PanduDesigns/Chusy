@@ -2,6 +2,7 @@
 // Orquestador principal: maneja el estado de sesión, la selección de
 // proyecto/vista, y conecta los componentes con los datos de Firestore.
 // ============================================================================
+import { createAuthIntro } from "./auth-intro.js";
 import { onAuthChange, signUp, logIn, logOut } from "./auth.js";
 import { auth } from "./firebase-init.js";
 import { applyTheme, getCachedTheme } from "./theme.js";
@@ -90,6 +91,7 @@ import { showToast, getTaskSectionForProject, debounce, toDateInputValue, escape
 
 const loadingScreen = document.getElementById("loading-screen");
 const authScreen = document.getElementById("auth-screen");
+const authIntro = createAuthIntro(document.getElementById("auth-brand-img")); // v99
 const appShell = document.getElementById("app-shell");
 const sidebarEl = document.getElementById("sidebar");
 const topbarEl = document.getElementById("topbar");
@@ -410,7 +412,7 @@ async function runAutomotiveIconMigration(allProjects) {
 }
 
 function showApp() { loadingScreen.classList.add("hidden"); authScreen.classList.add("hidden"); appShell.classList.remove("hidden"); passwordToggles.forEach((t) => t.hide()); } // v95: al entrar, la contraseña tecleada no se queda a la vista
-function showAuth() { loadingScreen.classList.add("hidden"); appShell.classList.add("hidden"); authScreen.classList.remove("hidden"); }
+function showAuth() { loadingScreen.classList.add("hidden"); appShell.classList.add("hidden"); authScreen.classList.remove("hidden"); authIntro.play(); } // v99: la animación del logo arranca la primera vez que se ve el acceso
 
 // La campana es un elemento fijo (ver index.html) que nunca se repinta por
 // modo, así que su clic se conecta una sola vez aquí — no en renderShell().

@@ -37,21 +37,21 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@600;700;900&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <!-- v82: un <link> por módulo CSS, EN ORDEN (el orden es la cascada) y cada uno con ?v=N: así el navegador invalida la caché de TODOS al publicar (un @import dentro de styles.css no puede llevar ?v=). Subir N en cada entrega, igual que package.json. css/styles.css queda como índice (mismo orden) y check-integrity.mjs comprueba que coincida. -->
-<link rel="stylesheet" href="css/01-variables.css?v=98">
-<link rel="stylesheet" href="css/02-base.css?v=98">
-<link rel="stylesheet" href="css/03-screens.css?v=98">
-<link rel="stylesheet" href="css/04-editor.css?v=98">
-<link rel="stylesheet" href="css/05-layout.css?v=98">
-<link rel="stylesheet" href="css/06-list-board.css?v=98">
-<link rel="stylesheet" href="css/07-modals.css?v=98">
-<link rel="stylesheet" href="css/08-calendar-timeline.css?v=98">
-<link rel="stylesheet" href="css/09-search-archive.css?v=98">
-<link rel="stylesheet" href="css/10-components.css?v=98">
-<link rel="stylesheet" href="css/11-responsive.css?v=98">
-<link rel="stylesheet" href="css/12-metrics-notifications.css?v=98">
-<link rel="stylesheet" href="css/13-admin-undo-trash.css?v=98">
-<link rel="stylesheet" href="css/14-drive-ids.css?v=98">
-<link rel="stylesheet" href="css/15-modern.css?v=98">
+<link rel="stylesheet" href="css/01-variables.css?v=99">
+<link rel="stylesheet" href="css/02-base.css?v=99">
+<link rel="stylesheet" href="css/03-screens.css?v=99">
+<link rel="stylesheet" href="css/04-editor.css?v=99">
+<link rel="stylesheet" href="css/05-layout.css?v=99">
+<link rel="stylesheet" href="css/06-list-board.css?v=99">
+<link rel="stylesheet" href="css/07-modals.css?v=99">
+<link rel="stylesheet" href="css/08-calendar-timeline.css?v=99">
+<link rel="stylesheet" href="css/09-search-archive.css?v=99">
+<link rel="stylesheet" href="css/10-components.css?v=99">
+<link rel="stylesheet" href="css/11-responsive.css?v=99">
+<link rel="stylesheet" href="css/12-metrics-notifications.css?v=99">
+<link rel="stylesheet" href="css/13-admin-undo-trash.css?v=99">
+<link rel="stylesheet" href="css/14-drive-ids.css?v=99">
+<link rel="stylesheet" href="css/15-modern.css?v=99">
 </head>
 <body>
 
@@ -68,8 +68,10 @@
 <div id="auth-screen" class="auth-screen hidden">
   <div class="auth-grid" aria-hidden="true"></div>
   <div class="auth-card">
+    <!-- v99: animación del logo (js/auth-intro.js): se reproduce una vez al enseñar el acceso y se queda en el logo completo.
+         El src lo pone auth-intro.js (así la animación empieza cuando se ve y no se descarga si ya hay sesión). -->
     <div class="auth-brand">
-      <img src="assets/chusy-badge.png" alt="Chusy — Gestión de tareas" class="auth-brand__logo" vite-ignore>
+      <img id="auth-brand-img" alt="Chusy — Gestión de tareas" class="auth-brand__logo" width="400" height="225" decoding="async">
     </div>
     <p class="auth-brand__credit"><span class="auth-brand__dot"></span>Un producto de Martech Corporation</p>
 
