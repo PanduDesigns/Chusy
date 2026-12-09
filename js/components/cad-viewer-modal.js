@@ -29,8 +29,9 @@ import { createIdbStore, readCadCache, writeCadCache, cadCacheKey } from "../cad
 import {
   describeModelFace, faceIdFromIntersection, snapIntersection, createFaceHighlight, disposeObject3D, worldUnitsPerPixel,
   summarizeMeshes, planCadBuild, planGroupsFor, buildCadModelAsync, extendCadModel,
-  cadMeshOfTriangle, isCadHitHidden, isCadMeshHidden, builtCadMeshes, setCadMeshesHidden,
+  cadMeshOfTriangle, isCadHitHidden, isCadMeshHidden, builtCadMeshes, setCadMeshesHidden, applyCadColorMode,
 } from "../cad-model.js";
+import { CAD_COLOR_MODES, CAD_COLOR_LABELS, resolveColorMode } from "../cad-colors.js";
 import { computeSectionPlane, isPointClipped, formatSectionPosition, installSectionShading, SECTION_AXES } from "../cad-section.js";
 import { buildAssemblyTree, nodeVisibility, toggledHidden, isolatedHidden, filterAssemblyNodes } from "../cad-assembly.js";
 import {
@@ -43,6 +44,7 @@ import { copyConvertStepCommand, launchStepUrl } from "./convert-step-launcher.j
 import { startStepConversion, describeStepStatus } from "../step-bridge.js";
 
 const UP_AXIS_KEY = "chusy_cad_viewer_up_axis";
+const COLOR_MODE_KEY = "chusy_cad_viewer_color_mode"; // v100
 const CLICK_MAX_MOVE_PX = 5;
 const CLICK_MAX_MS = 700;
 const SNAP_PIXELS = 12;
@@ -62,6 +64,13 @@ let active = null;
 
 function readUpAxis() {
   try { return localStorage.getItem(UP_AXIS_KEY) === "z" ? "z" : "y"; } catch { return "y"; }
+}
+/** El modo de color elegido la última vez (o `null` si nunca se ha elegido: entonces manda el modelo, ver resolveColorMode). */
+function readColorMode() {
+  try { const v = localStorage.getItem(COLOR_MODE_KEY); return CAD_COLOR_MODES.includes(v) ? v : null; } catch { return null; }
+}
+function writeColorMode(mode) {
+  try { localStorage.setItem(COLOR_MODE_KEY, mode); } catch { /* sin almacenamiento: no pasa nada */ }
 }
 function writeUpAxis(axis) {
   try { localStorage.setItem(UP_AXIS_KEY, axis); } catch { /* sin almacenamiento: no pasa nada */ }
@@ -109,6 +118,9 @@ export function openCadViewerModal(options = {}) {
             <button type="button" class="cad-viewer-btn is-active" data-toggle="edges" aria-pressed="true">Aristas CAD (Edges)</button>
             <button type="button" class="cad-viewer-btn" data-toggle="wireframe" aria-pressed="false">Alámbrico (Wireframe)</button>
             <button type="button" class="cad-viewer-btn" data-toggle="grid" aria-pressed="false">Rejilla/Ejes</button>
+            <label class="cad-viewer-select" title="Cómo se colorean las piezas: en gris, con los colores del STEP o cada pieza de un color">Color
+              <select data-cad="color-mode">${CAD_COLOR_MODES.map((m) => `<option value="${m}">${CAD_COLOR_LABELS[m]}</option>`).join("")}</select>
+            </label>
             <label class="cad-viewer-select" title="Qué eje de la pieza es el vertical (Inventor usa Y por defecto)">Eje vertical
               <select data-cad="up-axis"><option value="y">Y</option><option value="z">Z</option></select>
             </label>
@@ -204,6 +216,7 @@ export function openCadViewerModal(options = {}) {
   let renderer = null, scene = null, camera = null, controls = null, model = null, gridGroup = null, raycaster = null;
   let raf = 0, dirty = true, resizeObserver = null;
   let upAxis = readUpAxis();
+  let colorPref = readColorMode(); // v100: lo elegido (null = nunca: «colores del STEP» si el modelo los trae)
   let mode = "none";
   let pending = null; // { kind: 'p2p', point, overlay } | { kind: 'f2f', faceId, highlight }
   let hover = { faceId: -1, mesh: null, overlay: null, ring: null, rimKey: "", at: 0, interval: 60 };
@@ -462,6 +475,7 @@ export function openCadViewerModal(options = {}) {
     toolbar.hidden = false;
     panel.hidden = false;
     bboxEl.textContent = formatBoundingBoxMm(model.bounds.size);
+    applyColor(); // v100: antes del primer dibujo
     sectionShading = installSectionShading(THREE, model.material); // v98: el interior de lo cortado sale en naranja
     if (renderer.debug) renderer.debug.onShaderError = () => { if (sectionShading) { console.warn("cad-viewer: el shader del interior en naranja no compiló; se usa el de serie."); sectionShading.disable(); requestRender(); } };
     setupAssembly(result);
@@ -519,6 +533,7 @@ export function openCadViewerModal(options = {}) {
       buildInfo.allShown = true;
       applyToggles();
       bboxEl.textContent = formatBoundingBoxMm(model.bounds.size);
+      applyColor(); // (las piezas que llegan ahora pueden traer colores)
       if (section.on) applySection(); // los límites cambian: el plano se recoloca
       if (assembly) renderPartsTree();
       requestRender();
@@ -1140,6 +1155,22 @@ export function openCadViewerModal(options = {}) {
     }
   }
 
+  // --- v100 · Color: gris, colores del STEP o cada pieza de un color -------------------------------------------------------------
+  const colorSelect = q("color-mode");
+  /** Aplica el modo de color (lo elegido, o el que mejor va con el modelo) y deja el selector al día: las opciones que este modelo no permite salen apagadas con el motivo. */
+  function applyColor() {
+    if (!model) return;
+    const pieces = builtCadMeshes(model).size;
+    const r = resolveColorMode(colorPref, { hasColors: model.hasColors, pieces });
+    applyCadColorMode(model, r.mode);
+    colorSelect.querySelectorAll("option").forEach((o) => {
+      o.disabled = !r.available[o.value];
+      o.textContent = CAD_COLOR_LABELS[o.value] + (r.available[o.value] ? "" : o.value === "real" ? " (este STEP no trae color)" : " (solo hay una pieza)");
+    });
+    colorSelect.value = r.mode;
+    requestRender();
+  }
+
   // --- v98 · Pestañas del panel ---------------------------------------------------------------------------------------------------
   function showTab(name) {
     root.querySelectorAll("[data-tab]").forEach((b) => {
@@ -1434,6 +1465,7 @@ export function openCadViewerModal(options = {}) {
   q("parts-undo").addEventListener("click", undoHidden);
   partsSearch.addEventListener("input", () => renderPartsTree());
   partsUnbuilt.querySelector("button").addEventListener("click", (e) => showAllParts(e.currentTarget));
+  colorSelect.addEventListener("change", () => { colorPref = colorSelect.value; writeColorMode(colorPref); applyColor(); });
   const upSelect = q("up-axis");
   upSelect.value = upAxis;
   upSelect.addEventListener("change", () => {

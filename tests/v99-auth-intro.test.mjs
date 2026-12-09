@@ -82,11 +82,11 @@ const intro = await import("../js/auth-intro.js");
 {
   const idx = read("index.html");
   const linkVersions = [...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((m) => Number(m[1]));
-  eq("index.html: los 15 <link> con el mismo ?v=99", [new Set(linkVersions).size, linkVersions.length, linkVersions[0]], [1, 15, 99]);
-  eq("package.json y package-lock.json: 99.0.0", [JSON.parse(read("package.json")).version, JSON.parse(read("package-lock.json")).version], ["99.0.0", "99.0.0"]);
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 99; la entrega actual la fija el último test de versión)", [new Set(linkVersions).size, linkVersions.length, linkVersions[0] >= 99], [1, 15, true]);
+  check("package.json y package-lock.json: versión ≥ 99 y la misma", parseInt(JSON.parse(read("package.json")).version, 10) >= 99 && JSON.parse(read("package.json")).version === JSON.parse(read("package-lock.json")).version);
   const { RELEASES } = await import("../js/whats-new.js");
   const r = RELEASES.find((x) => x.id === 99);
-  check("Novedades: la 99 es la más reciente, con fecha, título y frases que hablan de la animación y del acceso", !!r && RELEASES[0].id === 99 && RELEASES[0] === r && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && /animación/i.test(JSON.stringify(r)) && /acceso/i.test(JSON.stringify(r)) && r.items.every((t) => t.length > 20));
+  check("Novedades: la 99 existe y no es posterior a la última, con fecha, título y frases que hablan de la animación y del acceso", !!r && RELEASES[0].id >= 99 && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && /animación/i.test(JSON.stringify(r)) && /acceso/i.test(JSON.stringify(r)) && r.items.every((t) => t.length > 20));
   const readme = read("README.md");
   check("README: sección 3.32, historial v98 → v99, módulo y archivos nuevos", /### 3\.32 [^\n]*\(v99\)/.test(readme) && /v98 → v99 \(Chusy-99\.zip\)/.test(readme) && /auth-intro\.js/.test(readme) && /chusy-intro\.webp/.test(readme) && /chusy-intro-final\.png/.test(readme));
   check("sin firestore.rules nuevas: la v99 no las toca", !/v99/.test(read("firestore.rules")));

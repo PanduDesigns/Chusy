@@ -21,8 +21,12 @@
 // Con pocos triángulos todo funciona exactamente como antes (una malla = una pieza, aristas por ángulo).
 // ============================================================================
 import { buildFaceDescriptor, groupCoplanarTriangles, snapPointToTriangle } from "./cad-viewer.js";
+import { partColorLinear } from "./cad-colors.js";
 
 const NO_FACE = 0xffffffff;
+
+/** Un color de occt-import-js (`[r, g, b]` en lineal, 0–1) o `null`. */
+const colorOrNull = (c) => (Array.isArray(c) && c.length >= 3 && c.slice(0, 3).every((v) => Number.isFinite(v)) ? [c[0], c[1], c[2]] : null);
 
 /** Los triángulos de una malla repartidos en caras: `[{ triangles: number[] }]`. */
 function splitIntoFaces(mesh, positions, indices, triCount) {
@@ -34,7 +38,7 @@ function splitIntoFaces(mesh, positions, indices, triCount) {
     if (!Number.isInteger(first) || !Number.isInteger(last) || first < 0 || last < first || last >= triCount) return;
     const triangles = [];
     for (let t = first; t <= last; t++) if (owner[t] === NO_FACE) { owner[t] = faces.length; triangles.push(t); }
-    if (triangles.length) faces.push({ triangles, source: "brep" });
+    if (triangles.length) faces.push({ triangles, source: "brep", color: colorOrNull(range.color) });
   });
   // Lo que ninguna cara B-Rep cubre (o todo, si el STEP no las trae): triángulos coplanares contiguos.
   const rest = [];
@@ -225,6 +229,7 @@ function createBuildContext(THREE, { edgeAngle, color, edgeColor, edgeMode }) {
   group.name = "cad-model";
   return {
     THREE, edgeAngle, edgeMode, group, parts: [], faces: [],
+    baseColor: color, defaultRGB: (() => { const c = new THREE.Color(color); return [c.r, c.g, c.b]; })(), hasColors: false, // v100: colores del visor
     material: new THREE.MeshStandardMaterial({
       color, metalness: 0.15, roughness: 0.6, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, // empuja la malla hacia atrás: las aristas se ven limpias por delante
@@ -271,6 +276,44 @@ export function builtCadMeshes(model) {
   const out = new Set();
   model.parts.forEach((p) => p.sources.forEach((s) => out.add(s.mesh)));
   return out;
+}
+
+/**
+ * v100 · Colorea el modelo: `"gray"` (el gris de siempre), `"real"` (los colores del STEP: el de cada cara si la tiene, si no el de su pieza, si no el gris) o
+ * `"parts"` (cada pieza —malla de origen— de un color distinto, ver partColorLinear). Se hace con colores por vértice (`color` en cada geometría; el material
+ * es uno solo, compartido, con `vertexColors` según el modo), así que no cambia ni un triángulo ni los índices: las caras, las medidas, la sección y lo oculto
+ * siguen igual. Cambiar de modo repinta los buffers (una pasada por los triángulos). Los colores de occt-import-js ya vienen en lineal, que es lo que espera Three.js.
+ */
+export function applyCadColorMode(model, mode) {
+  const ctx = model._ctx;
+  const m = mode === "real" || mode === "parts" ? mode : "gray";
+  model.colorMode = m;
+  if (m === "gray") {
+    ctx.material.vertexColors = false;
+    ctx.material.color.set(ctx.baseColor);
+    ctx.material.needsUpdate = true;
+    return;
+  }
+  model.parts.forEach((part) => {
+    const geometry = part.geometry;
+    const index = geometry.index.array;
+    const vCount = geometry.getAttribute("position").count;
+    let attr = geometry.getAttribute("color");
+    if (!attr || attr.count !== vCount) { attr = new ctx.THREE.BufferAttribute(new Float32Array(vCount * 3), 3); geometry.setAttribute("color", attr); }
+    const out = attr.array;
+    part.sources.forEach((src) => {
+      const own = m === "parts" ? partColorLinear(src.mesh) : src.color || ctx.defaultRGB;
+      for (let t = src.tri0; t < src.tri0 + src.triN; t++) {
+        let c = own;
+        if (m === "real") { const fid = part.triToFace[t]; const face = fid !== NO_FACE ? ctx.faces[fid] : null; if (face && face.color) c = face.color; }
+        for (let k = 0; k < 3; k++) { const v = index[3 * t + k] * 3; out[v] = c[0]; out[v + 1] = c[1]; out[v + 2] = c[2]; }
+      }
+    });
+    attr.needsUpdate = true;
+  });
+  ctx.material.vertexColors = true;
+  ctx.material.color.set(0xffffff); // el color de cada vértice manda (se multiplica por el del material)
+  ctx.material.needsUpdate = true;
 }
 
 /**
@@ -332,13 +375,15 @@ function addPart(ctx, m, srcs = null) {
   const triCount = Math.floor(index.length / 3);
   const sources = [];
   let tri0 = 0;
-  (srcs && srcs.length ? srcs : [{ mesh: ctx.nextSource++, tris: triCount }]).forEach((s) => { sources.push({ mesh: s.mesh, tri0, triN: s.tris, edge0: 0, edgeN: 0 }); tri0 += s.tris; });
+  (srcs && srcs.length ? srcs : [{ mesh: ctx.nextSource++, tris: triCount }]).forEach((s) => { sources.push({ mesh: s.mesh, tri0, triN: s.tris, edge0: 0, edgeN: 0, color: colorOrNull(s.color) }); tri0 += s.tris; });
+  if (sources.some((src) => src.color)) ctx.hasColors = true;
   const triToFace = new Uint32Array(triCount).fill(NO_FACE);
   const partFaces = [];
   splitIntoFaces(m, geometry.getAttribute("position").array, index, triCount).forEach((f) => {
     const id = ctx.faces.length;
     f.triangles.forEach((t) => { triToFace[t] = id; });
-    const face = { id, partIndex, triangles: Uint32Array.from(f.triangles), source: f.source, meshIndex: sourceOfTriangle(sources, f.triangles[0]) };
+    const face = { id, partIndex, triangles: Uint32Array.from(f.triangles), source: f.source, meshIndex: sourceOfTriangle(sources, f.triangles[0]), color: f.color || null };
+    if (face.color) ctx.hasColors = true;
     ctx.faces.push(face);
     partFaces.push(face);
   });
@@ -394,7 +439,7 @@ function finishModel(ctx) {
   const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
   const center = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
   const radius = Math.sqrt(size[0] ** 2 + size[1] ** 2 + size[2] ** 2) / 2 || 1;
-  return { group, parts, faces, bounds: { min, max, size, center, radius }, material: ctx.material, hidden: new Set(), _ctx: ctx };
+  return { group, parts, faces, bounds: { min, max, size, center, radius }, material: ctx.material, hidden: new Set(), colorMode: "gray", hasColors: ctx.hasColors, _ctx: ctx };
 }
 
 /**
@@ -405,16 +450,16 @@ function* plannedParts(occtResult, groups) {
   const meshes = (occtResult && occtResult.meshes) || [];
   const trisOf = (m) => (m && m.index && m.index.array ? Math.floor(m.index.array.length / 3) : 0);
   for (const g of groups) {
-    if (g.length === 1) { yield { mesh: meshes[g[0]], srcs: [{ mesh: g[0], tris: trisOf(meshes[g[0]]) }] }; continue; }
+    if (g.length === 1) { yield { mesh: meshes[g[0]], srcs: [{ mesh: g[0], tris: trisOf(meshes[g[0]]), color: meshes[g[0]] && meshes[g[0]].color }] }; continue; }
     const usable = g.filter((i) => { const m = meshes[i]; return m && m.attributes && m.attributes.position && m.attributes.position.array && m.index && m.index.array; });
-    yield { mesh: mergeOcctMeshes(g.map((i) => meshes[i])), srcs: usable.map((i) => ({ mesh: i, tris: trisOf(meshes[i]) })) };
+    yield { mesh: mergeOcctMeshes(g.map((i) => meshes[i])), srcs: usable.map((i) => ({ mesh: i, tris: trisOf(meshes[i]), color: meshes[i].color })) };
   }
 }
 
 /** Sin plan: una pieza por cada malla del STEP, con su índice como malla de origen. */
 function* plainParts(occtResult) {
   const meshes = (occtResult && occtResult.meshes) || [];
-  for (let i = 0; i < meshes.length; i++) yield { mesh: meshes[i], srcs: [{ mesh: i, tris: meshes[i] && meshes[i].index && meshes[i].index.array ? Math.floor(meshes[i].index.array.length / 3) : 0 }] };
+  for (let i = 0; i < meshes.length; i++) yield { mesh: meshes[i], srcs: [{ mesh: i, tris: meshes[i] && meshes[i].index && meshes[i].index.array ? Math.floor(meshes[i].index.array.length / 3) : 0, color: meshes[i] && meshes[i].color }] };
 }
 
 /**
@@ -478,6 +523,8 @@ export async function extendCadModel(THREE, model, occtResult, groups, { onProgr
   }
   if (onProgress) onProgress(groups.length, groups.length);
   setCadMeshesHidden(model, model.hidden); // las piezas nuevas respetan lo que ya estaba oculto
+  model.hasColors = ctx.hasColors;
+  if (model.colorMode !== "gray") applyCadColorMode(model, model.colorMode); // …y el modo de color elegido
   ctx.group.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(ctx.group);
   model.bounds = {

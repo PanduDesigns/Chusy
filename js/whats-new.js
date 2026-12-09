@@ -25,6 +25,16 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 100,
+    date: "2026-12-05",
+    title: "Visor 3D: las piezas con sus colores originales y un selector de color",
+    items: [
+      "El visor 3D puede enseñar las piezas con los colores que tienen en el STEP (los de la pieza y los de cada cara), en vez de todo en gris.",
+      "Nuevo selector «Color» en la barra del visor: «Gris» (como hasta ahora), «Colores del STEP» o «Cada pieza de un color», que da un color distinto a cada pieza del ensamblaje para distinguirlas mejor.",
+      "Si el STEP trae colores, se abre directamente con ellos; si no los trae, o solo tiene una pieza, esa opción sale apagada con el motivo. Se recuerda lo que elijas.",
+    ],
+  },
+  {
     id: 99,
     date: "2026-12-04",
     title: "La animación del logo de Chusy da la bienvenida en la pantalla de acceso",
