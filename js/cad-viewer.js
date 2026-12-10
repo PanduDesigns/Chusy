@@ -885,6 +885,10 @@ export function cadViewDirection(view, upAxis = "y") {
   const dirs = zUp
     ? { iso: [1, -1, 1], front: [0, -1, 0], top: [0, 0, 1], side: [1, 0, 0] }
     : { iso: [1, 1, 1], front: [0, 0, 1], top: [0, 1, 0], side: [1, 0, 0] };
+  // v101: las caras del cubo de vistas que faltaban (trasera, inferior e izquierda = las opuestas)
+  dirs.back = dirs.front.map((c) => -c);
+  dirs.bottom = dirs.top.map((c) => -c);
+  dirs.left = dirs.side.map((c) => -c);
   const d = dirs[view] || dirs.iso;
   return unit(d);
 }

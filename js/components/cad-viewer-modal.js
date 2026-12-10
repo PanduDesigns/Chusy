@@ -29,11 +29,14 @@ import { createIdbStore, readCadCache, writeCadCache, cadCacheKey } from "../cad
 import {
   describeModelFace, faceIdFromIntersection, snapIntersection, createFaceHighlight, disposeObject3D, worldUnitsPerPixel,
   summarizeMeshes, planCadBuild, planGroupsFor, buildCadModelAsync, extendCadModel,
-  cadMeshOfTriangle, isCadHitHidden, isCadMeshHidden, builtCadMeshes, setCadMeshesHidden, applyCadColorMode,
+  cadMeshOfTriangle, isCadHitHidden, isCadMeshHidden, builtCadMeshes, setCadMeshStates, setCadGhostOpacity, syncCadGhost, setCadSectionCaps, setCadExplode, cadSourceCenters, cadMeshesBounds, createCadPartHighlight, applyCadColorMode, GHOST_OPACITY,
 } from "../cad-model.js";
 import { CAD_COLOR_MODES, CAD_COLOR_LABELS, resolveColorMode } from "../cad-colors.js";
-import { computeSectionPlane, isPointClipped, formatSectionPosition, installSectionShading, SECTION_AXES } from "../cad-section.js";
-import { buildAssemblyTree, nodeVisibility, toggledHidden, isolatedHidden, filterAssemblyNodes } from "../cad-assembly.js";
+import { computeSectionPlane, isPointClipped, formatSectionPosition, installSectionShading, sectionQuad, sectionTForPoint, closestParamOnAxis, SECTION_AXES, SECTION_CAP_COLOR } from "../cad-section.js";
+import { buildAssemblyTree, nodeVisibility, nodeGhost, hideToggled, ghostToggled, isolatedState, isIsolated, filterAssemblyNodes } from "../cad-assembly.js";
+import { computeExplodeOffsets, explodeFactor } from "../cad-explode.js";
+import { cubeFaces, cubeCameraTransform, CUBE_SIZE } from "../cad-cube.js";
+import { connectSpaceMouse, spaceMouseMotion, navigateWithSpaceMouse } from "../cad-spacemouse.js";
 import {
   isDirect3dCadFile, isInventorNativeFile, getCadDisplayName, findCompanionStepAttachment, computePointToPointMeasurement,
   computeFaceToFaceMeasurement, cadViewDirection, cadUpVector, computeFitDistance, computeGridSpec, formatBoundingBoxMm, formatMm,
@@ -46,6 +49,8 @@ import { startStepConversion, describeStepStatus } from "../step-bridge.js";
 const UP_AXIS_KEY = "chusy_cad_viewer_up_axis";
 const COLOR_MODE_KEY = "chusy_cad_viewer_color_mode"; // v100
 const CLICK_MAX_MOVE_PX = 5;
+const CLICK_MAX_MOVE_TOUCH_PX = 12; // v101: un dedo se mueve más que un ratón al tocar
+const DOUBLE_TAP_MS = 320;
 const CLICK_MAX_MS = 700;
 const SNAP_PIXELS = 12;
 const COLOR_FACE_A = 0xff9f1c;
@@ -53,6 +58,7 @@ const COLOR_FACE_B = 0x2ec4b6;
 const CAD_NOTE_FROM_BYTES = 6 * 1024 * 1024; // a partir de aquí se avisa de que la lectura es pesada y se hace en segundo plano
 const RIM_PICK_PX = 12; // v94: ⌀ Diámetro acepta un clic a esta distancia (en píxeles) del borde de un círculo
 const COLOR_HOVER = 0x6ea8fe;
+const COLOR_SELECTED = 0x1c7ed6; // v101: la pieza elegida con un clic
 const COLOR_CIRCLE = 0xb388ff; // v93: las caras circulares (agujeros, ejes, discos) se iluminan en violeta: son las que se pueden medir desde su centro
 const PARTS_MAX_ROWS = 800; // v98: filas del árbol de piezas que se pintan a la vez (con más, se pide usar el buscador)
 const COLOR_LINE = 0xe8590c; // v94: naranja intenso (el amarillo de antes casi no se veía sobre el fondo claro)
@@ -66,6 +72,13 @@ function readUpAxis() {
   try { return localStorage.getItem(UP_AXIS_KEY) === "z" ? "z" : "y"; } catch { return "y"; }
 }
 /** El modo de color elegido la última vez (o `null` si nunca se ha elegido: entonces manda el modelo, ver resolveColorMode). */
+const MOUSE3D_KEY = "chusy_cad_viewer_mouse3d"; // v101: «1» = ya autorizado y conectado la última vez (se reconecta solo, sin pedir permiso)
+const MOUSE3D_INVERT_KEY = "chusy_cad_viewer_mouse3d_invert";
+const readInvert = () => { try { return JSON.parse(localStorage.getItem(MOUSE3D_INVERT_KEY) || "{}") || {}; } catch { return {}; } };
+const writeInvert = (v) => { try { localStorage.setItem(MOUSE3D_INVERT_KEY, JSON.stringify(v)); } catch { /* sin almacenamiento */ } };
+const PROJECTION_KEY = "chusy_cad_viewer_projection"; // v101
+const readProjection = () => { try { return localStorage.getItem(PROJECTION_KEY) === "ortho" ? "ortho" : "persp"; } catch { return "persp"; } };
+const writeProjection = (kind) => { try { localStorage.setItem(PROJECTION_KEY, kind); } catch { /* sin almacenamiento */ } };
 function readColorMode() {
   try { const v = localStorage.getItem(COLOR_MODE_KEY); return CAD_COLOR_MODES.includes(v) ? v : null; } catch { return null; }
 }
@@ -131,6 +144,11 @@ export function openCadViewerModal(options = {}) {
             <button type="button" class="cad-viewer-btn" data-mode="diameter" aria-pressed="false">⌀ Diámetro</button>
             <button type="button" class="cad-viewer-btn" data-cad="clear">🗑️ Limpiar medidas</button>
           </div>
+          <div class="cad-viewer-group" role="group" aria-label="Cámara">
+            <button type="button" class="cad-viewer-btn" data-cad="projection" aria-pressed="false" title="Cambia entre perspectiva y ortográfica">◇ Perspectiva</button>
+            <button type="button" class="cad-viewer-btn" data-cad="spacemouse" aria-pressed="false" hidden title="Usa tu ratón 3Dconnexion (SpaceMouse) para mover la cámara">🖲 Ratón 3D</button>
+            <button type="button" class="cad-viewer-btn" data-cad="spacemouse-config" hidden title="Invertir ejes del ratón 3D" aria-label="Ajustes del ratón 3D">⚙</button>
+          </div>
           <div class="cad-viewer-group" role="group" aria-label="Sección y piezas">
             <button type="button" class="cad-viewer-btn" data-cad="section-toggle" aria-pressed="false" title="Corta el modelo con un plano para ver las piezas por dentro">✂️ Sección</button>
             <button type="button" class="cad-viewer-btn" data-mode="hide-part" aria-pressed="false" data-assembly hidden title="Haz clic en una pieza del ensamblaje para ocultarla">🖱 Ocultar pieza con clic</button>
@@ -142,6 +160,26 @@ export function openCadViewerModal(options = {}) {
             <div class="cad-viewer-notice" data-cad="notice" hidden></div>
             <div class="cad-viewer-labels" data-cad="labels"></div>
             <div class="cad-viewer-message" data-cad="message"></div>
+            <div class="cad-selection" data-cad="selection" hidden>
+              <div class="cad-selection__name" data-cad="selection-name"></div>
+              <div class="cad-selection__dims" data-cad="selection-dims"></div>
+              <div class="cad-selection__actions">
+                <button type="button" class="cad-viewer-btn" data-cad="sel-hide" title="Ocultar la pieza elegida">Ocultar</button>
+                <button type="button" class="cad-viewer-btn" data-cad="sel-ghost" title="Poner la pieza elegida transparente">Transparente</button>
+                <button type="button" class="cad-viewer-btn" data-cad="sel-solo" title="Ver solo la pieza elegida">Solo esta</button>
+                <button type="button" class="cad-viewer-btn" data-cad="sel-close" title="Quitar la selección" aria-label="Quitar la selección">✕</button>
+              </div>
+            </div>
+            <div class="cad-tip" data-cad="tip" hidden></div>
+            <div class="cad-cube" data-cad="cube" aria-label="Cubo de vistas: pulsa una cara para ir a esa vista"><div class="cad-cube__scene" data-cad="cube-scene"></div></div>
+            <div class="cad-mouse3d" data-cad="mouse3d" hidden>
+              <strong>🖲 Ratón 3D</strong>
+              <p class="cad-mouse3d__hint">Si algún movimiento va al revés, márcalo:</p>
+              <label><input type="checkbox" data-invert="zoom"> Acercar / alejar</label>
+              <label><input type="checkbox" data-invert="pitch"> Inclinar adelante / atrás</label>
+              <label><input type="checkbox" data-invert="yaw"> Girar a los lados</label>
+              <label><input type="checkbox" data-invert="pan"> Desplazar</label>
+            </div>
             <div class="cad-section" data-cad="section" hidden>
               <div class="cad-section__head"><strong>✂️ Sección</strong><button type="button" class="cad-section__close" data-cad="section-close" title="Quitar la sección" aria-label="Quitar la sección">✕</button></div>
               <div class="cad-section__axes" role="group" aria-label="Eje del corte">
@@ -153,7 +191,11 @@ export function openCadViewerModal(options = {}) {
                 <button type="button" class="cad-viewer-btn" data-cad="section-flip" title="Cambia el lado que se queda a la vista">⇄ Invertir lado</button>
                 <button type="button" class="cad-viewer-btn" data-cad="section-plane" aria-pressed="true" title="Enseñar u ocultar el plano de corte">▦ Plano</button>
               </div>
-              <p class="cad-section__hint">El interior de lo cortado sale en naranja. Puedes medir sobre lo que se ve.</p>
+              <div class="cad-section__row">
+                <button type="button" class="cad-viewer-btn" data-cad="section-face" data-mode="section-face" aria-pressed="false" title="Haz clic en una cara plana y el corte pasa por ella">🎯 Por una cara</button>
+                <button type="button" class="cad-viewer-btn" data-cad="section-cap" aria-pressed="true" title="Rellena de color la zona cortada (tapa)">◼ Tapa</button>
+              </div>
+              <p class="cad-section__hint">El interior de lo cortado sale en naranja y el corte lleva tapa. Arrastra la bolita naranja del plano para moverlo. Puedes medir sobre lo que se ve.</p>
             </div>
           </div>
           <aside class="cad-viewer-panel" data-cad="panel" hidden>
@@ -172,6 +214,17 @@ export function openCadViewerModal(options = {}) {
                 <button type="button" class="cad-viewer-btn" data-cad="parts-hide-all" title="Ocultar todas las piezas">⊘ Nada</button>
                 <button type="button" class="cad-viewer-btn" data-cad="parts-invert" title="Ocultar lo que se ve y mostrar lo que estaba oculto">⇄ Invertir</button>
                 <button type="button" class="cad-viewer-btn" data-cad="parts-undo" title="Deshacer el último cambio de visibilidad" disabled>↩ Deshacer</button>
+              </div>
+              <div class="cad-parts__sliders">
+                <label class="cad-parts__slider" title="Separa las piezas desde el centro del conjunto para ver cómo se monta (las medidas hechas se quitan al explosionar)">Explosionar
+                  <input type="range" min="0" max="100" step="1" value="0" data-cad="explode" aria-label="Explosionar el ensamblaje"><output data-cad="explode-readout">0 %</output>
+                </label>
+                <label class="cad-parts__slider" title="Cuánto se ven las piezas transparentes">Transparencia
+                  <input type="range" min="4" max="60" step="1" value="18" data-cad="ghost-opacity" aria-label="Opacidad de las piezas transparentes"><output data-cad="ghost-readout">18 %</output>
+                </label>
+                <label class="cad-parts__slider cad-parts__slider--select" title="Qué pasa con el resto de piezas al pulsar «◎» (ver solo esta)">«◎» deja el resto
+                  <select data-cad="solo-others"><option value="ghost">transparente</option><option value="hidden">oculto</option></select>
+                </label>
               </div>
               <div class="cad-parts__summary" data-cad="parts-summary"></div>
               <ul class="cad-parts__tree" data-cad="parts-tree" role="tree"></ul>
@@ -205,6 +258,9 @@ export function openCadViewerModal(options = {}) {
   const partsSummary = q("parts-summary");
   const partsUnbuilt = q("parts-unbuilt");
   const partsSearch = q("parts-search");
+  const explodeSlider = q("explode"), explodeReadout = q("explode-readout");
+  const ghostSlider = q("ghost-opacity"), ghostReadout = q("ghost-readout"), soloOthers = q("solo-others");
+  const selectionBox = q("selection"), tipBox = q("tip");
   q("title").textContent = title || getCadDisplayName(sourceName) || sourceName;
   subtitleEl.textContent = sourceName;
   document.body.appendChild(root);
@@ -213,7 +269,7 @@ export function openCadViewerModal(options = {}) {
   let closed = false;
   let abort = null;
   let engine = null;
-  let renderer = null, scene = null, camera = null, controls = null, model = null, gridGroup = null, raycaster = null;
+  let renderer = null, scene = null, camera = null, controls = null, model = null, gridGroup = null, raycaster = null, headlight = null;
   let raf = 0, dirty = true, resizeObserver = null;
   let upAxis = readUpAxis();
   let colorPref = readColorMode(); // v100: lo elegido (null = nunca: «colores del STEP» si el modelo los trae)
@@ -235,9 +291,11 @@ export function openCadViewerModal(options = {}) {
   let conversionJob = null; // v92: conversión automática en curso (ayudante de Windows)
   const scratch = {};
   // v98 · sección y piezas del ensamblaje
-  const section = { on: false, axis: "x", t: 0.5, flip: false, showPlane: true };
-  let sectionPlane = null, sectionHelper = null, sectionShading = null;
-  let assembly = null; // { tree, expanded: Set, undo: [Set…], meshNode: Map(malla → nodo hoja) } — solo en ensamblajes (≥ 2 piezas)
+  const section = { on: false, axis: "x", vector: null, t: 0.5, flip: false, showPlane: true, cap: true }; // v101: `vector` = corte por una cara; `cap` = tapa de color
+  let sectionPlane = null, sectionHelper = null, sectionShading = null, sectionHandle = null, sectionDrag = null, handleHover = false;
+  let assembly = null; // { tree, expanded: Set, undo: [{ hidden, ghost }…], meshNode: Map(malla → nodo hoja), selected: nodo | null, highlight: malla | null } — solo en ensamblajes (≥ 2 piezas)
+  let mouse3d = null, mouse3dLast = 0; // v101: conexión WebHID del SpaceMouse y el instante del último movimiento
+  let lastPointerType = "mouse"; // v101: «mouse» | «touch» | «pen» (el margen de los toques es mayor)
 
   const setHint = (text) => { hintEl.textContent = text; };
   const setMessage = (node) => {
@@ -436,7 +494,7 @@ export function openCadViewerModal(options = {}) {
   async function buildSceneAsync(eng, result, { tess, fromCache }) {
     const { THREE, OrbitControls } = eng;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true }); // (stencil: las tapas de la sección, v101)
     } catch (e) {
       throw new Error("Este navegador no puede crear el contexto gráfico WebGL necesario para el visor 3D.");
     }
@@ -448,7 +506,7 @@ export function openCadViewerModal(options = {}) {
     camera = new THREE.PerspectiveCamera(40, 1, 0.1, 10000);
     scene.add(camera);
     scene.add(new THREE.HemisphereLight(0xffffff, 0x556070, 0.7));
-    const headlight = new THREE.DirectionalLight(0xffffff, 0.9); // luz pegada a la cámara: el sombreado sigue al girar
+    headlight = new THREE.DirectionalLight(0xffffff, 0.9); // luz pegada a la cámara: el sombreado sigue al girar
     headlight.position.set(0.4, 0.8, 1);
     camera.add(headlight);
     // v94: las piezas pesadas se construyen por tandas (el navegador sigue respondiendo y se ve el avance) y con un plan: vista simplificada
@@ -471,6 +529,9 @@ export function openCadViewerModal(options = {}) {
     createControls();
     resize();
     applyView("iso");
+    if (readProjection() === "ortho") setProjection("ortho"); else refreshProjectionUi(); // v101: la proyección elegida la última vez
+    buildCube();
+    if (hasHid && !mouse3d && (() => { try { return localStorage.getItem(MOUSE3D_KEY) === "1"; } catch { return false; } })()) connectMouse(false); // se reconecta solo si ya estaba autorizado
     bindStage();
     toolbar.hidden = false;
     panel.hidden = false;
@@ -535,6 +596,7 @@ export function openCadViewerModal(options = {}) {
       bboxEl.textContent = formatBoundingBoxMm(model.bounds.size);
       applyColor(); // (las piezas que llegan ahora pueden traer colores)
       if (section.on) applySection(); // los límites cambian: el plano se recoloca
+      if (assembly && explodeFactor(explodeSlider.value) > 0) applyExplode(); // las piezas nuevas también se explosionan
       if (assembly) renderPartsTree();
       requestRender();
     } catch (e) {
@@ -590,6 +652,7 @@ export function openCadViewerModal(options = {}) {
   function applyToggles() {
     model.parts.forEach((p) => { p.edges.visible = toggles.edges; });
     model.material.wireframe = toggles.wireframe; // (v98: un solo material compartido; las mallas con piezas ocultas llevan una lista de materiales)
+    syncCadGhost(model); // v101: el material translúcido de las piezas fantasma sigue al principal
     if (gridGroup) gridGroup.visible = toggles.grid;
     root.querySelectorAll("[data-toggle]").forEach((b) => {
       const on = !!toggles[b.dataset.toggle];
@@ -614,9 +677,10 @@ export function openCadViewerModal(options = {}) {
         dir = [dir[0] + front[0] * 1e-3, dir[1] + front[1] * 1e-3, dir[2] + front[2] * 1e-3];
       }
     }
-    const dist = computeFitDistance(b.radius, camera.fov, camera.aspect);
+    const dist = computeFitDistance(b.radius, camera.isOrthographicCamera ? 40 : camera.fov, camera.aspect);
     camera.near = Math.max(dist / 200, 0.01);
     camera.far = dist * 40 + b.radius * 8;
+    if (camera.isOrthographicCamera) fitOrtho(b.radius, camera.aspect); // v101: en ortográfica el «encuadre» es el tamaño de la vista, no la distancia
     camera.updateProjectionMatrix();
     controls.target.set(...b.center);
     camera.position.set(b.center[0] + dir[0] * dist, b.center[1] + dir[1] * dist, b.center[2] + dir[2] * dist);
@@ -629,18 +693,80 @@ export function openCadViewerModal(options = {}) {
     const w = Math.max(1, stage.clientWidth);
     const h = Math.max(1, stage.clientHeight);
     renderer.setSize(w, h);
+    if (camera.isOrthographicCamera) {
+      const half = (camera.top - camera.bottom) / 2;
+      camera.top = half; camera.bottom = -half; camera.right = half * (w / h); camera.left = -camera.right; // se conserva el alto visible y cambia el ancho
+    } else camera.aspect = w / h;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     requestRender();
   }
 
+  // --- v101 · Perspectiva / ortográfica -----------------------------------------------------------------------------------------------
+  /** El tamaño de la vista ortográfica para que una esfera de `radius` mm quepa entera (con margen) y zoom 1. */
+  function fitOrtho(radius, aspect) {
+    const half = Math.max(radius * 1.15, 1e-3) * Math.max(1, 1 / (aspect || 1));
+    camera.top = half; camera.bottom = -half; camera.right = half * (aspect || 1); camera.left = -camera.right;
+    camera.zoom = 1;
+  }
+
+  /** Cambia entre cámara en perspectiva y ortográfica sin mover lo que se ve: la nueva cámara abarca lo mismo en el punto que se mira. */
+  function setProjection(kind) {
+    if (!model || !camera || !controls) return;
+    const { THREE, OrbitControls } = engine;
+    const wantOrtho = kind === "ortho";
+    if (wantOrtho === !!camera.isOrthographicCamera) return;
+    const aspect = Math.max(1, stage.clientWidth) / Math.max(1, stage.clientHeight);
+    const target = controls.target.clone();
+    const dist = Math.max(1e-6, camera.position.distanceTo(target));
+    let next;
+    if (wantOrtho) {
+      const h = 2 * dist * Math.tan((camera.fov * Math.PI) / 360); // alto del mundo que se ve ahora en el punto mirado
+      next = new THREE.OrthographicCamera(-(h * aspect) / 2, (h * aspect) / 2, h / 2, -h / 2, camera.near, camera.far);
+      next.zoom = 1;
+    } else {
+      const h = (camera.top - camera.bottom) / camera.zoom;
+      next = new THREE.PerspectiveCamera(40, aspect, camera.near, camera.far);
+      const d2 = h / (2 * Math.tan((40 * Math.PI) / 360));
+      const dir = camera.position.clone().sub(target).normalize();
+      camera.position.copy(target).addScaledVector(dir, d2);
+    }
+    next.position.copy(camera.position);
+    next.up.copy(camera.up);
+    next.near = camera.near; next.far = camera.far;
+    next.lookAt(target);
+    scene.remove(camera);
+    next.add(headlight);
+    scene.add(next);
+    camera = next;
+    camera.updateProjectionMatrix();
+    createControls();
+    controls.target.copy(target);
+    controls.update();
+    refreshProjectionUi();
+    clearHover();
+    // las medidas hechas se conservan (están en coordenadas del mundo); solo hay que recolocar las etiquetas
+    requestRender();
+  }
+
+  function refreshProjectionUi() {
+    const ortho = !!(camera && camera.isOrthographicCamera);
+    const b = q("projection");
+    b.classList.toggle("is-active", ortho);
+    b.setAttribute("aria-pressed", String(ortho));
+    b.textContent = ortho ? "▣ Ortográfica" : "◇ Perspectiva";
+    b.title = ortho ? "Vista ortográfica (sin perspectiva: las medidas en pantalla no se deforman). Pulsa para volver a perspectiva." : "Vista en perspectiva. Pulsa para pasar a ortográfica.";
+  }
+
   function frame() {
     if (closed) return;
     raf = requestAnimationFrame(frame);
-    const moved = controls ? controls.update() : false;
+    const movedByMouse = pollMouse3d(performance.now()); // v101: el ratón 3D mueve la cámara aquí, no por OrbitControls
+    const moved = (controls ? controls.update() : false) || movedByMouse;
     if (dirty || moved) {
       dirty = false;
       renderer.render(scene, camera);
+      updateCube();
       updateOverlays();
     }
   }
@@ -684,7 +810,8 @@ export function openCadViewerModal(options = {}) {
     });
     updateMeasureCursor();
     refreshHint();
-    if (mode === "hide-part") showTab("parts"); else if (mode !== "none") showTab("measures");
+    if (mode === "hide-part") showTab("parts"); else if (mode !== "none" && mode !== "section-face") showTab("measures");
+    refreshSectionUi();
   }
 
   function updateMeasureCursor() {
@@ -696,9 +823,10 @@ export function openCadViewerModal(options = {}) {
     else if (mode === "face-to-face") {
       if (pending && pending.circle) setHint(`Cara a Cara: círculo ⌀ ${formatMm(round2(pending.circle.radius * 2))} elegido. Haz clic en una cara (o en otro círculo) para medir desde su centro. Esc cancela.`);
       else setHint(pending ? "Cara a Cara: haz clic en la segunda cara. Esc cancela." : "Cara a Cara: haz clic en la primera cara. Los círculos (violeta) se miden desde su centro.");
-    } else if (mode === "hide-part") setHint("Ocultar pieza: haz clic en una pieza para quitarla de la vista (se recupera en la pestaña «Piezas», con «Mostrar todo» o con ↩ Deshacer).");
+    } else if (mode === "section-face") setHint("Corte por una cara: haz clic sobre una cara plana de la pieza y el corte pasará por ella.");
+    else if (mode === "hide-part") setHint("Ocultar pieza: haz clic en una pieza para quitarla de la vista (se recupera en la pestaña «Piezas», con «Mostrar todo» o con ↩ Deshacer).");
     else if (mode === "diameter") setHint("Diámetro: haz clic en el borde de un agujero, un eje o un disco (vale cerca del borde), o en su pared. Se iluminan en violeta.");
-    else setHint("Arrastra para girar · rueda para acercar · botón derecho para desplazar.");
+    else setHint(lastPointerType === "touch" ? "Un dedo gira · dos dedos acercan y desplazan · toca una pieza para elegirla · doble toque en el vacío ajusta la vista." : "Arrastra para girar · rueda para acercar · botón derecho para desplazar" + (assembly ? " · clic en una pieza para elegirla." : "."));
   }
 
   function cancelPending() {
@@ -791,16 +919,27 @@ export function openCadViewerModal(options = {}) {
     return { d: Math.hypot(px - (ax + t * dx), py - (ay + t * dy)), t };
   }
 
-  /** ¿Se ve este punto 3D desde la cámara (no lo tapa otra pieza)? */
-  function pointVisible(q, fovK) {
+  /** Mm del mundo por píxel a una distancia de la cámara (v101: en ortográfica no depende de la distancia). */
+  function unitsPerPx(dist, hPx) {
+    return camera.isOrthographicCamera ? (camera.top - camera.bottom) / (camera.zoom * Math.max(1, hPx)) : worldUnitsPerPixel(camera.fov, dist, hPx);
+  }
+
+  /** ¿Se ve este punto 3D desde la cámara (no lo tapa otra pieza)? (`hPx` = alto del visor en píxeles) */
+  function pointVisible(q, hPx) {
     const { THREE } = engine;
     const dir = new THREE.Vector3(q[0] - camera.position.x, q[1] - camera.position.y, q[2] - camera.position.z);
-    const d = dir.length();
+    let d = dir.length();
     if (d < 1e-9) return true;
-    dir.normalize();
-    raycaster.set(camera.position, dir);
+    let origin = camera.position;
+    if (camera.isOrthographicCamera) { // rayos paralelos: se sale desde el plano de la cámara, en línea con el punto
+      const fwd = camera.getWorldDirection(new THREE.Vector3());
+      d = dir.dot(fwd);
+      origin = new THREE.Vector3(q[0], q[1], q[2]).addScaledVector(fwd, -d);
+      dir.copy(fwd);
+    } else dir.normalize();
+    raycaster.set(origin, dir);
     const hit = raycaster.intersectObjects(rayTargets(), false).find(usableHit);
-    return !hit || hit.distance >= d - (4 * fovK * d + 0.002 * d);
+    return !hit || hit.distance >= d - (4 * unitsPerPx(d, hPx) + 0.002 * d);
   }
 
   /**
@@ -817,14 +956,13 @@ export function openCadViewerModal(options = {}) {
     raycaster.setFromCamera({ x: (px / w) * 2 - 1, y: -(py / h) * 2 + 1 }, camera);
     const o = raycaster.ray.origin.clone(), d = raycaster.ray.direction.clone();
     const boxes = ensureFaceBoxes();
-    const fovK = (2 * Math.tan((camera.fov * Math.PI) / 360)) / h; // mm por píxel y por mm de distancia a la cámara
     const cand = [];
     for (let id = 0; id < model.faces.length; id++) {
       if (model.hidden.size && isCadMeshHidden(model, model.faces[id].meshIndex)) continue; // v98: las caras de piezas ocultas no se eligen
       const b = id * 6;
       const t = ((boxes[b] + boxes[b + 3]) / 2 - o.x) * d.x + ((boxes[b + 1] + boxes[b + 4]) / 2 - o.y) * d.y + ((boxes[b + 2] + boxes[b + 5]) / 2 - o.z) * d.z;
       if (t <= 0) continue;
-      const e = RIM_PICK_PX * fovK * t;
+      const e = RIM_PICK_PX * unitsPerPx(t, h);
       let tmin = 0, tmax = Infinity, ok = true;
       for (let k = 0; k < 3 && ok; k++) {
         const ok_ = k === 0 ? o.x : k === 1 ? o.y : o.z;
@@ -868,7 +1006,7 @@ export function openCadViewerModal(options = {}) {
       });
     }
     found.sort((a, b) => a.px - b.px);
-    for (const f of found.slice(0, 4)) if (pointVisible(f.point, fovK)) return f;
+    for (const f of found.slice(0, 4)) if (pointVisible(f.point, h)) return f;
     return null;
   }
 
@@ -880,7 +1018,7 @@ export function openCadViewerModal(options = {}) {
     if (closed && pts.length > 2 && pts[0].distanceTo(pts[pts.length - 1]) < 1e-6) pts = pts.slice(0, -1);
     const curve = new THREE.CatmullRomCurve3(pts, closed, "centripetal");
     const dist = camera.position.distanceTo(new THREE.Vector3(loop.center[0], loop.center[1], loop.center[2]));
-    const tube = Math.max(1e-3, widthPx * worldUnitsPerPixel(camera.fov, dist, Math.max(1, stage.clientHeight)));
+    const tube = Math.max(1e-3, widthPx * unitsPerPx(dist, Math.max(1, stage.clientHeight)));
     const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(32, pts.length * 2), tube, 5, closed), new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }));
     mesh.renderOrder = 9;
     return mesh;
@@ -898,9 +1036,11 @@ export function openCadViewerModal(options = {}) {
   const usableHit = (hit) => !isCadHitHidden(model, hit) && !(sectionPlane && isPointClipped(sectionPlane, [hit.point.x, hit.point.y, hit.point.z]));
 
   function onCanvasClick(ev) {
-    if (mode === "none" || !model) return;
+    if (!model) return;
+    if (mode === "none") { selectAt(ev); return; } // v101: en navegación, un clic elige la pieza (solo en ensamblajes)
     const hit = pick(ev);
     if (mode === "hide-part") { clickHidePart(hit); return; }
+    if (mode === "section-face") { clickSectionFace(hit); return; }
     if (!hit && mode !== "diameter") { setHint("Haz clic sobre la pieza."); return; } // (⌀ Diámetro también acepta un clic junto al borde de un hueco)
     let customHint = false; // el clic dejó un aviso propio («elige otra cara…»): no se pisa con la ayuda genérica
     try {
@@ -914,7 +1054,7 @@ export function openCadViewerModal(options = {}) {
   }
 
   function clickPointToPoint(hit) {
-    const radius = worldUnitsPerPixel(camera.fov, hit.distance, renderer.domElement.clientHeight || stage.clientHeight) * SNAP_PIXELS;
+    const radius = unitsPerPx(hit.distance, renderer.domElement.clientHeight || stage.clientHeight) * (lastPointerType === "touch" ? SNAP_PIXELS * 2.2 : SNAP_PIXELS);
     const snap = snapIntersection(model, hit, radius);
     if (!pending) {
       pending = { kind: "p2p", point: snap.point, overlay: addOverlay("cad-viewer-marker", "A", snap.point) };
@@ -1083,16 +1223,45 @@ export function openCadViewerModal(options = {}) {
   }
 
   // --- Entrada de ratón ----------------------------------------------------
+  // v101 · táctil: con dos dedos es un gesto (girar/acercar), no un clic; un toque admite más movimiento que un clic de ratón; dos toques seguidos en el
+  // vacío ajustan la vista. El ratón y el lápiz siguen como antes.
+  const activePointers = new Set();
+  let gestureMulti = false, lastTap = null;
   function onPointerDown(ev) {
+    const type = ev.pointerType || "mouse";
+    if (type !== lastPointerType) { lastPointerType = type; if (mode === "none") refreshHint(); } // la ayuda cambia de «clic» a «toque» al usar el dedo
+    activePointers.add(ev.pointerId === undefined ? 0 : ev.pointerId);
+    hideTip();
+    if (activePointers.size > 1) { downPoint = null; gestureMulti = true; return; }
+    gestureMulti = false;
     downPoint = ev.button === 0 ? { x: ev.clientX, y: ev.clientY, t: Date.now() } : null;
   }
+  function onPointerCancel(ev) {
+    activePointers.delete(ev.pointerId === undefined ? 0 : ev.pointerId);
+    if (!activePointers.size) { gestureMulti = false; downPoint = null; }
+  }
   function onPointerUp(ev) {
+    activePointers.delete(ev.pointerId === undefined ? 0 : ev.pointerId);
+    if (gestureMulti) { if (!activePointers.size) gestureMulti = false; downPoint = null; return; }
     const d = downPoint;
     downPoint = null;
     if (!d || ev.button !== 0) return;
-    if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) <= CLICK_MAX_MOVE_PX && Date.now() - d.t <= CLICK_MAX_MS) onCanvasClick(ev);
+    const touch = ev.pointerType === "touch";
+    if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > (touch ? CLICK_MAX_MOVE_TOUCH_PX : CLICK_MAX_MOVE_PX) || Date.now() - d.t > CLICK_MAX_MS) return;
+    if (touch && mode === "none" && model) {
+      const empty = !pick(ev);
+      const now = Date.now();
+      if (empty && lastTap && now - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) <= 40) { lastTap = null; applyView("fit"); return; }
+      lastTap = empty ? { t: now, x: ev.clientX, y: ev.clientY } : null;
+    }
+    onCanvasClick(ev);
   }
   function onPointerMove(ev) {
+    if (section.on && !ev.buttons && ev.pointerType !== "touch" && !sectionDrag) {
+      const over = overHandle(ev);
+      if (over !== handleHover) { handleHover = over; if (over) renderer.domElement.style.cursor = "move"; else updateMeasureCursor(); }
+    }
+    if (mode === "none" && ev.pointerType !== "touch") scheduleTip(ev); // v101: el nombre de la pieza bajo el puntero
     if ((mode !== "face-to-face" && mode !== "diameter") || !model || ev.buttons) return;
     const now = Date.now();
     if (now - hover.at < hover.interval) return;
@@ -1140,6 +1309,7 @@ export function openCadViewerModal(options = {}) {
     requestRender();
   }
   function onPointerLeave() {
+    hideTip();
     if (hover.mesh) clearHover();
   }
 
@@ -1149,10 +1319,77 @@ export function openCadViewerModal(options = {}) {
     c.addEventListener("pointerup", onPointerUp);
     c.addEventListener("pointermove", onPointerMove);
     c.addEventListener("pointerleave", onPointerLeave);
+    c.addEventListener("pointercancel", onPointerCancel);
+    stage.addEventListener("pointerdown", onSectionDown, true); // en captura: la bolita del corte se agarra antes que el giro de la cámara
+    c.addEventListener("contextmenu", (e) => e.preventDefault()); // la pulsación larga del dedo no abre el menú del navegador
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => resize());
       resizeObserver.observe(stage);
     }
+  }
+
+  // --- v101 · Cubo de vistas ---------------------------------------------------------------------------------------------------------
+  const cubeScene = q("cube-scene");
+  function buildCube() {
+    cubeScene.replaceChildren();
+    cubeFaces(upAxis).forEach((f) => {
+      const b = el(`<button type="button" class="cad-cube__face" data-cube-view="${f.view}" title="Vista ${f.label.toLowerCase()}"></button>`);
+      b.textContent = f.label;
+      b.style.transform = f.transform;
+      b.addEventListener("click", () => applyView(f.view));
+      cubeScene.appendChild(b);
+    });
+    updateCube();
+  }
+  /** El cubo gira igual que la cámara (se llama al dibujar). */
+  function updateCube() {
+    if (!camera) return;
+    camera.updateMatrixWorld();
+    cubeScene.style.transform = cubeCameraTransform(camera.matrixWorld.clone().invert().elements);
+  }
+  cubeScene.style.setProperty("--cube", `${CUBE_SIZE}px`);
+
+  // --- v101 · Ratón 3D (SpaceMouse) ---------------------------------------------------------------------------------------------------
+  const mouseBtn = q("spacemouse"), mouseCfgBtn = q("spacemouse-config"), mousePanel = q("mouse3d");
+  const hasHid = typeof navigator !== "undefined" && !!navigator.hid;
+  mouseBtn.hidden = !hasHid;
+  function refreshMouseUi() {
+    const on = !!mouse3d;
+    mouseBtn.classList.toggle("is-active", on);
+    mouseBtn.setAttribute("aria-pressed", String(on));
+    mouseBtn.textContent = on ? "🖲 Ratón 3D ✓" : "🖲 Ratón 3D";
+    mouseCfgBtn.hidden = !on;
+    if (!on) mousePanel.hidden = true;
+  }
+  async function connectMouse(request) {
+    if (mouse3d || !hasHid) return;
+    const conn = await connectSpaceMouse({ request, onStatus: (t) => { setHint(t); if (request) showToast(t); } });
+    if (!conn || closed) { if (conn) conn.close(); return; }
+    mouse3d = conn;
+    mouse3dLast = performance.now();
+    try { localStorage.setItem(MOUSE3D_KEY, "1"); } catch { /* sin almacenamiento */ }
+    refreshMouseUi();
+    setHint("Ratón 3D conectado: empuja y gira la pieza con él. Si algún movimiento va al revés, pulsa ⚙.");
+    requestRender();
+  }
+  function disconnectMouse(forget = true) {
+    if (!mouse3d) return;
+    const conn = mouse3d;
+    mouse3d = null;
+    conn.close();
+    if (forget) { try { localStorage.removeItem(MOUSE3D_KEY); } catch { /* sin almacenamiento */ } }
+    refreshMouseUi();
+  }
+  /** En cada fotograma: lo que el ratón 3D mueve ahora (si está conectado). Devuelve `true` si la cámara se movió. */
+  function pollMouse3d(now) {
+    if (!mouse3d || mouse3d.closed || !camera || !controls) return false;
+    const dt = (now - mouse3dLast) / 1000;
+    mouse3dLast = now;
+    const motion = spaceMouseMotion(mouse3d.state, readInvert());
+    if (!motion) return false;
+    const { THREE } = engine;
+    const up = new THREE.Vector3(...cadUpVector(upAxis));
+    return navigateWithSpaceMouse(THREE, camera, controls.target, motion, dt, up);
   }
 
   // --- v100 · Color: gris, colores del STEP o cada pieza de un color -------------------------------------------------------------
@@ -1188,13 +1425,17 @@ export function openCadViewerModal(options = {}) {
     q("section-toggle").classList.toggle("is-active", section.on);
     q("section-toggle").setAttribute("aria-pressed", String(section.on));
     sectionBox.querySelectorAll("[data-axis]").forEach((b) => {
-      const on = b.dataset.axis === section.axis;
+      const on = !section.vector && b.dataset.axis === section.axis;
       b.classList.toggle("is-active", on);
       b.setAttribute("aria-pressed", String(on));
       b.textContent = b.dataset.axis.toUpperCase() + (b.dataset.axis === upAxis ? " ↑" : ""); // ↑ = el eje vertical elegido arriba
       b.title = b.dataset.axis === upAxis ? "Eje vertical: corte horizontal" : "Corte perpendicular a este eje";
     });
     sectionSlider.value = String(Math.round(section.t * 1000));
+    const capBtn = q("section-cap");
+    capBtn.classList.toggle("is-active", section.cap);
+    capBtn.setAttribute("aria-pressed", String(section.cap));
+    q("section-face").classList.toggle("is-active", mode === "section-face");
     const planeBtn = q("section-plane");
     planeBtn.classList.toggle("is-active", section.showPlane);
     planeBtn.setAttribute("aria-pressed", String(section.showPlane));
@@ -1209,11 +1450,13 @@ export function openCadViewerModal(options = {}) {
       sectionPlane = null;
       renderer.clippingPlanes = [];
       if (sectionShading) sectionShading.uniforms.uSectionOn.value = 0;
-      if (sectionHelper) { disposeObject3D(sectionHelper); sectionHelper = null; }
+      if (sectionHelper) { disposeObject3D(sectionHelper); sectionHelper = null; sectionHandle = null; }
+      setCadSectionCaps(model, false);
     } else {
       sectionPlane = computeSectionPlane(model.bounds, section);
       renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(...sectionPlane.normal), sectionPlane.constant)];
       if (sectionShading) sectionShading.uniforms.uSectionOn.value = 1;
+      if (!!model.capsOn !== section.cap) setCadSectionCaps(model, section.cap);
       updateSectionHelper();
     }
     clearHover();
@@ -1221,30 +1464,133 @@ export function openCadViewerModal(options = {}) {
     requestRender();
   }
 
-  /** El plano de corte dibujado (un cuadro translúcido con marco); va un pelo hacia el lado que se ve para que el propio plano de corte no lo recorte. */
+  /**
+   * Lo que se dibuja del corte (v101): el cuadro translúcido con marco («▦ Plano»), la TAPA de color (el cuadro se pinta solo donde el stencil de las piezas cortadas
+   * dice que hay material; ver setCadSectionCaps) y la bolita naranja para arrastrar el plano. Todo va un pelo hacia el lado que se ve para que el propio plano de
+   * corte no lo recorte.
+   */
   function updateSectionHelper() {
-    if (sectionHelper) { disposeObject3D(sectionHelper); sectionHelper = null; }
-    if (!section.showPlane || !sectionPlane) return;
+    if (sectionHelper) { disposeObject3D(sectionHelper); sectionHelper = null; sectionHandle = null; }
+    if (!sectionPlane) return;
     const { THREE } = engine;
     const b = model.bounds;
-    const k = SECTION_AXES.indexOf(sectionPlane.axis);
-    const [i, j] = [0, 1, 2].filter((n) => n !== k);
-    const unit = (n) => { const v = new THREE.Vector3(); v.setComponent(n, 1); return v; };
-    const eps = b.radius * 0.003 * Math.sign(sectionPlane.normal[k]);
-    const center = new THREE.Vector3(...b.center);
-    center.setComponent(k, sectionPlane.position + eps);
-    const group = new THREE.Group();
+    const quad = sectionQuad(b, sectionPlane, b.radius * 0.003);
+    const helper = new THREE.Group();
+    helper.userData.sectionHelper = true;
+    const sheet = new THREE.Group(); // el cuadro: base (u·ancho, v·alto, normal) y centro
+    const V = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+    sheet.matrixAutoUpdate = false;
+    sheet.matrix.makeBasis(V(quad.u).multiplyScalar(quad.width), V(quad.v).multiplyScalar(quad.height), V(quad.normal));
+    sheet.matrix.setPosition(V(quad.center));
+    sheet.matrixWorldNeedsUpdate = true;
     const geometry = new THREE.PlaneGeometry(1, 1);
-    const quad = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: COLOR_LINE, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
-    quad.renderOrder = 4;
-    const frame = new THREE.LineSegments(new THREE.EdgesGeometry(geometry), new THREE.LineBasicMaterial({ color: COLOR_LINE }));
-    group.add(quad, frame);
-    group.matrixAutoUpdate = false;
-    group.matrix.makeBasis(unit(i).multiplyScalar(Math.max(b.size[i] * 1.06, 1)), unit(j).multiplyScalar(Math.max(b.size[j] * 1.06, 1)), unit(k));
-    group.matrix.setPosition(center);
-    group.matrixWorldNeedsUpdate = true;
-    sectionHelper = group;
-    scene.add(group);
+    if (section.cap) {
+      const capMat = new THREE.MeshBasicMaterial({
+        color: SECTION_CAP_COLOR, side: THREE.DoubleSide, stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc,
+        stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp,
+      });
+      const cap = new THREE.Mesh(geometry, capMat);
+      cap.renderOrder = 2;
+      cap.userData.isCap = true;
+      cap.onAfterRender = (r) => r.clearStencil(); // la cuenta del stencil se pone a cero para el siguiente dibujo
+      sheet.add(cap);
+    }
+    if (section.showPlane) {
+      const glass = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: COLOR_LINE, transparent: true, opacity: section.cap ? 0.06 : 0.1, side: THREE.DoubleSide, depthWrite: false }));
+      glass.renderOrder = 4;
+      const frame = new THREE.LineSegments(new THREE.EdgesGeometry(geometry), new THREE.LineBasicMaterial({ color: COLOR_LINE }));
+      sheet.add(glass, frame);
+    }
+    helper.add(sheet);
+    // la bolita para arrastrar: una esfera con dos conos a lo largo de la normal y una esfera invisible más grande para acertar con el dedo
+    const r = Math.max(b.radius * 0.03, 1e-3);
+    const handle = new THREE.Group();
+    handle.userData.sectionHandle = true;
+    const mat = new THREE.MeshBasicMaterial({ color: COLOR_LINE, depthTest: false });
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), mat);
+    const nrm = V(quad.normal);
+    for (const sgn of [1, -1]) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(r * 0.7, r * 1.8, 14), mat);
+      cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nrm.clone().multiplyScalar(sgn));
+      cone.position.copy(nrm).multiplyScalar(sgn * r * 1.9);
+      handle.add(cone);
+    }
+    const hitArea = new THREE.Mesh(new THREE.SphereGeometry(r * 2.6, 8, 6), new THREE.MeshBasicMaterial({ visible: false })); // (Raycaster no mira `visible`: sirve para acertar)
+    handle.add(ball, hitArea);
+    handle.renderOrder = 12;
+    handle.children.forEach((c) => { c.renderOrder = 12; });
+    handle.position.copy(V(quad.center));
+    helper.add(handle);
+    sectionHandle = handle;
+    sectionDrag && (sectionDrag.center = quad.center);
+    sectionHelper = helper;
+    scene.add(helper);
+  }
+
+  // --- v101 · arrastrar el plano de corte ---------------------------------------------------------------------------------------------
+  const pointerNdc = (ev) => { const rect = renderer.domElement.getBoundingClientRect(); return { x: ((ev.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1, y: -((ev.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1 }; };
+  const overHandle = (ev) => {
+    if (!section.on || !sectionHandle || !camera || !raycaster) return false;
+    raycaster.setFromCamera(pointerNdc(ev), camera);
+    return raycaster.intersectObject(sectionHandle, true).length > 0;
+  };
+  /** El punto de la recta del plano (su normal por su centro) más cercano al puntero: lo que se arrastra es la diferencia entre este valor y el del primer instante. */
+  const dragParam = (ev) => {
+    raycaster.setFromCamera(pointerNdc(ev), camera);
+    const o = raycaster.ray.origin, d = raycaster.ray.direction;
+    return closestParamOnAxis([o.x, o.y, o.z], [d.x, d.y, d.z], sectionDrag.center, sectionDrag.axis);
+  };
+  function onSectionDown(ev) {
+    if (ev.button !== 0 || !overHandle(ev)) return;
+    ev.stopPropagation(); // (en captura: el giro de la cámara y los clics de medida no se enteran)
+    ev.preventDefault();
+    sectionDrag = { center: sectionHelper ? sectionPlaneCenter() : [0, 0, 0], axis: sectionPlane.vector.slice(), pos0: sectionPlane.position, s0: 0, pointerId: ev.pointerId };
+    sectionDrag.s0 = dragParam(ev) || 0;
+    if (controls) controls.enabled = false;
+    renderer.domElement.style.cursor = "grabbing";
+    try { renderer.domElement.setPointerCapture(ev.pointerId); } catch (e) { /* sin captura: el movimiento sigue por window */ }
+    window.addEventListener("pointermove", onSectionMove);
+    window.addEventListener("pointerup", onSectionUp);
+    window.addEventListener("pointercancel", onSectionUp);
+  }
+  const sectionPlaneCenter = () => { const c = sectionHandle.position; return [c.x, c.y, c.z]; };
+  function onSectionMove(ev) {
+    if (!sectionDrag || !section.on) return;
+    const s = dragParam(ev);
+    if (s === null) return;
+    const span = sectionPlane.max - sectionPlane.min;
+    if (span <= 1e-9) return;
+    const pos = sectionDrag.pos0 + (s - sectionDrag.s0);
+    section.t = Math.min(1, Math.max(0, (pos - sectionPlane.min) / span));
+    applySection();
+  }
+  function onSectionUp() {
+    if (!sectionDrag) return;
+    sectionDrag = null;
+    if (controls) controls.enabled = true;
+    window.removeEventListener("pointermove", onSectionMove);
+    window.removeEventListener("pointerup", onSectionUp);
+    window.removeEventListener("pointercancel", onSectionUp);
+    updateMeasureCursor();
+  }
+
+  /** «🎯 Por una cara»: el corte pasa por la cara plana elegida, con la normal de la cara (hacia ti) como eje. */
+  function clickSectionFace(hit) {
+    if (!hit) { setHint("Corte por una cara: haz clic sobre una cara plana de la pieza."); return; }
+    const faceId = faceIdFromIntersection(model, hit);
+    const info = faceId >= 0 ? faceInfo(faceId) : null;
+    if (!info || !info.face.isPlanar || !hit.face) { setHint("Esa cara no es plana: elige una cara plana para cortar por ella."); return; }
+    const { THREE } = engine;
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
+    if (n.dot(camera.position.clone().sub(hit.point)) < 0) n.negate(); // la normal hacia quien mira: se quita lo de delante de la cara y se ve lo de detrás
+    const point = [hit.point.x, hit.point.y, hit.point.z];
+    section.vector = n.toArray();
+    section.t = sectionTForPoint(model.bounds, section.vector, point);
+    section.flip = false;
+    section.on = true;
+    setMode("none");
+    applySection();
+    setHint("Corte por la cara elegida. Mueve la barra o arrastra la bolita naranja; «X / Y / Z» vuelve a un corte recto.");
   }
 
   function setSection(patch) {
@@ -1260,46 +1606,140 @@ export function openCadViewerModal(options = {}) {
     const on = tree.partCount >= 2;
     root.querySelectorAll("[data-assembly]").forEach((b) => { b.hidden = !on; });
     root.querySelector('[data-tab="parts"]').hidden = !on;
+    explodeSlider.value = "0"; explodeReadout.textContent = "0 %";
+    ghostSlider.value = String(Math.round(GHOST_OPACITY * 100)); ghostReadout.textContent = `${ghostSlider.value} %`;
     if (!on) { showTab("measures"); return; }
     const expanded = new Set([tree.root.id]);
     if (tree.nodes.length <= 80) tree.nodes.forEach((n) => { if (n.kind === "assembly") expanded.add(n.id); });
     else tree.root.children.forEach((n) => { if (n.kind === "assembly") expanded.add(n.id); });
     const meshNode = new Map();
     tree.nodes.forEach((n) => { if (n.kind === "part") n.meshes.forEach((m) => meshNode.set(m, n)); });
-    assembly = { tree, expanded, undo: [], meshNode };
+    assembly = { tree, expanded, undo: [], meshNode, selected: null, highlight: null };
     partsSearch.value = "";
     showTab("parts"); // en un ensamblaje lo primero que se quiere es ver sus piezas
     renderPartsTree();
   }
 
-  /** Cambia lo que está oculto: guarda el estado anterior para «Deshacer» y repinta el modelo y el árbol. */
-  function commitHidden(next) {
+  const curState = () => ({ hidden: model.hidden, ghost: model.ghost });
+
+  /** Cambia lo oculto y lo transparente: guarda el estado anterior para «Deshacer» y repinta el modelo, la selección y el árbol. */
+  function commitState(next) {
     if (!model || !assembly) return;
-    assembly.undo.push(new Set(model.hidden));
+    assembly.undo.push({ hidden: new Set(model.hidden), ghost: new Set(model.ghost) });
     if (assembly.undo.length > 40) assembly.undo.shift();
-    setCadMeshesHidden(model, next);
+    setCadMeshStates(model, next);
+    afterStateChange();
+  }
+
+  function afterStateChange() {
     clearHover();
+    hideTip();
+    if (assembly && assembly.selected && assembly.selected.all.every((m) => model.hidden.has(m))) assembly.selected = null; // la elegida se ocultó: ya no hay selección
+    refreshSelection();
     renderPartsTree();
     requestRender();
   }
 
-  function undoHidden() {
+  function undoState() {
     if (!model || !assembly || !assembly.undo.length) return;
-    setCadMeshesHidden(model, assembly.undo.pop());
-    clearHover();
-    renderPartsTree();
-    requestRender();
+    setCadMeshStates(model, assembly.undo.pop());
+    afterStateChange();
+  }
+
+  /** La pieza (hoja del árbol) a la que pertenece un impacto del rayo. */
+  function nodeOfHit(hit) {
+    const part = model.parts[hit.object.userData.partIndex];
+    return (part && assembly.meshNode.get(cadMeshOfTriangle(part, hit.faceIndex))) || null;
   }
 
   /** «🖱 Ocultar pieza con clic»: la pieza (hoja del árbol) que está bajo el puntero se oculta. */
   function clickHidePart(hit) {
     if (!assembly) return;
     if (!hit) { setHint("Haz clic sobre una pieza."); return; }
-    const part = model.parts[hit.object.userData.partIndex];
-    const node = part && assembly.meshNode.get(cadMeshOfTriangle(part, hit.faceIndex));
+    const node = nodeOfHit(hit);
     if (!node) { setHint("No se pudo saber qué pieza es."); return; }
-    commitHidden(toggledHidden(node, model.hidden));
+    commitState(hideToggled(node, curState()));
     setHint(`«${node.name}» oculta. Haz clic en otra pieza, o recupérala en la pestaña «Piezas» (↩ Deshacer).`);
+  }
+
+  // --- v101 · Elegir una pieza con un clic (y su nombre al pasar el ratón) ---------------------------------------------------------
+  function hideTip() { if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; } tipBox.hidden = true; }
+  let tipTimer = null;
+  /** Con el ratón quieto un instante sobre una pieza se enseña su nombre (un solo rayo al parar: no se lanza rayos mientras se mueve). */
+  function scheduleTip(ev) {
+    hideTip();
+    if (ev.buttons || !assembly || mode !== "none") return;
+    const x = ev.clientX, y = ev.clientY;
+    tipTimer = setTimeout(() => {
+      tipTimer = null;
+      if (!model || !assembly || mode !== "none") return;
+      const hit = pick({ clientX: x, clientY: y });
+      const node = hit && nodeOfHit(hit);
+      if (!node) return;
+      const r = stage.getBoundingClientRect();
+      tipBox.textContent = node.name;
+      tipBox.style.left = `${Math.max(4, x - r.left + 14)}px`;
+      tipBox.style.top = `${Math.max(4, y - r.top + 16)}px`;
+      tipBox.hidden = false;
+    }, 170);
+  }
+
+  function selectNode(node, { reveal = true } = {}) {
+    if (!assembly) return;
+    assembly.selected = node || null;
+    if (node && reveal) { for (let p = node.parent; p; p = p.parent) assembly.expanded.add(p.id); showTab("parts"); }
+    refreshSelection();
+    renderPartsTree();
+    if (node && reveal) { const row = partsTree.querySelector(`[data-node-id="${node.id}"]`); if (row && row.scrollIntoView) row.scrollIntoView({ block: "nearest" }); }
+    requestRender();
+  }
+
+  /** Un clic sobre el 3D en modo navegación: elige la pieza (otra vez la misma, o un clic en el vacío, la quita). */
+  function selectAt(ev) {
+    if (!assembly || !model) return;
+    const hit = pick(ev);
+    const node = hit && nodeOfHit(hit);
+    selectNode(node && node !== assembly.selected ? node : null);
+  }
+
+  /** El resaltado azul de la pieza elegida y su ficha (nombre y medidas de su caja). */
+  function refreshSelection() {
+    if (assembly && assembly.highlight) { scene.remove(assembly.highlight); disposeObject3D(assembly.highlight); assembly.highlight = null; }
+    const node = assembly && assembly.selected;
+    selectionBox.hidden = !node;
+    if (!node || !model) return;
+    const shownMeshes = new Set(node.all.filter((m) => !model.hidden.has(m)));
+    assembly.highlight = createCadPartHighlight(engine.THREE, model, shownMeshes, COLOR_SELECTED);
+    if (assembly.highlight) scene.add(assembly.highlight);
+    const bb = cadMeshesBounds(model, new Set(node.all));
+    q("selection-name").textContent = node.name;
+    q("selection-dims").textContent = bb ? `${formatMm(bb.size[0])} × ${formatMm(bb.size[1])} × ${formatMm(bb.size[2])}` : "";
+    const g = nodeGhost(node, model.ghost, builtCadMeshes(model));
+    q("sel-ghost").textContent = g === "all" ? "Opaca" : "Transparente";
+  }
+
+  const refreshSelectionHighlight = () => { if (assembly && assembly.selected) refreshSelection(); };
+
+  // --- v101 · Explosionar ---------------------------------------------------------------------------------------------------------
+  /** Las cachés de caras, círculos y cajas se calcularon con las piezas en su sitio: al moverlas hay que olvidarlas. */
+  function invalidateGeometryCaches() {
+    faceCache.clear(); quickCache.clear(); faceBoxes = null; boxesDone = 0;
+    clearHover();
+  }
+
+  function applyExplode() {
+    if (!model || !assembly) return;
+    const f = explodeFactor(explodeSlider.value);
+    explodeReadout.textContent = `${Math.round(f * 100)} %`;
+    if (f > 0 && !model.exploded && (measurements.length || pending)) {
+      clearMeasurements();
+      setHint("Se quitaron las medidas al explosionar (las posiciones cambian): vuelve a medir con el modelo en su sitio.");
+    }
+    const groups = assembly.tree.nodes.filter((n) => n.kind === "part").map((n) => ({ meshes: n.meshes }));
+    setCadExplode(model, computeExplodeOffsets(groups, cadSourceCenters(model), model.bounds.center, f));
+    invalidateGeometryCaches();
+    refreshSelectionHighlight();
+    requestRender();
   }
 
   function renderPartsTree() {
@@ -1319,10 +1759,12 @@ export function openCadViewerModal(options = {}) {
     const frag = document.createDocumentFragment();
     shown.forEach((n) => {
       const state = nodeVisibility(n, hidden, built);
+      const ghostState = nodeGhost(n, model.ghost, built);
       const hasKids = n.children.length > 0;
       const open = hasKids && (filter || expanded.has(n.id));
-      const li = el(`<li class="cad-part cad-part--${n.kind}" role="treeitem" data-state="${state}"><button type="button" class="cad-part__caret" tabindex="-1" aria-label="Desplegar o plegar"></button><button type="button" class="cad-part__eye"></button><span class="cad-part__name"></span><button type="button" class="cad-part__solo" title="Ver solo esto (otra vez: ver todo)" aria-label="Ver solo esto">◎</button></li>`);
+      const li = el(`<li class="cad-part cad-part--${n.kind}" role="treeitem" data-state="${state}" data-ghost="${ghostState}" data-node-id="${n.id}"><button type="button" class="cad-part__caret" tabindex="-1" aria-label="Desplegar o plegar"></button><button type="button" class="cad-part__eye"></button><button type="button" class="cad-part__ghost" title="Transparente (otra vez: opaca)" aria-label="Poner transparente">◌</button><span class="cad-part__name"></span><button type="button" class="cad-part__solo" title="Ver solo esto (otra vez: ver todo)" aria-label="Ver solo esto">◎</button></li>`);
       li.style.setProperty("--depth", String(Math.min(n.depth, 8)));
+      if (assembly.selected === n) li.classList.add("is-selected");
       if (hasKids) li.setAttribute("aria-expanded", String(!!open));
       const caret = li.querySelector(".cad-part__caret");
       caret.textContent = hasKids ? (open ? "▾" : "▸") : "";
@@ -1332,16 +1774,21 @@ export function openCadViewerModal(options = {}) {
       eye.title = state === "none" ? "Mostrar" : "Ocultar";
       eye.setAttribute("aria-label", `${state === "none" ? "Mostrar" : "Ocultar"} ${n.name}`);
       eye.setAttribute("aria-pressed", String(state !== "none"));
+      const ghostBtn = li.querySelector(".cad-part__ghost");
+      ghostBtn.setAttribute("aria-pressed", String(ghostState === "all"));
+      ghostBtn.setAttribute("aria-label", `${ghostState === "all" ? "Poner opaca" : "Poner transparente"} ${n.name}`);
       const name = li.querySelector(".cad-part__name");
       name.textContent = n.name;
       if (n.kind !== "part") { const c = document.createElement("span"); c.className = "cad-part__count"; c.textContent = ` (${nf(n.all.filter((m) => built.has(m)).length)})`; name.appendChild(c); }
       const toggleOpen = () => { if (!hasKids) return; if (expanded.has(n.id)) expanded.delete(n.id); else expanded.add(n.id); renderPartsTree(); };
       caret.addEventListener("click", toggleOpen);
-      if (hasKids) name.addEventListener("click", toggleOpen);
-      eye.addEventListener("click", () => commitHidden(toggledHidden(n, hidden, built)));
+      name.addEventListener("click", () => { selectNode(assembly.selected === n ? null : n, { reveal: false }); }); // v101: el nombre elige (el triángulo ▸ despliega)
+      name.addEventListener("dblclick", toggleOpen);
+      eye.addEventListener("click", () => commitState(hideToggled(n, curState(), built)));
+      ghostBtn.addEventListener("click", () => commitState(ghostToggled(n, curState(), built)));
       li.querySelector(".cad-part__solo").addEventListener("click", () => {
-        const onlyThis = state === "all" && hidden.size === tree.root.all.length - n.all.length;
-        commitHidden(onlyThis ? new Set() : isolatedHidden(tree, n));
+        const others = soloOthers.value === "hidden" ? "hidden" : "ghost";
+        commitState(isIsolated(tree, n, curState(), others) ? { hidden: new Set(), ghost: new Set() } : isolatedState(tree, n, others));
       });
       frag.appendChild(li);
     });
@@ -1349,9 +1796,9 @@ export function openCadViewerModal(options = {}) {
     if (rows.length > shown.length) partsTree.appendChild(el(`<li class="cad-parts__more">…y ${nf(rows.length - shown.length)} más: usa el buscador.</li>`));
     if (filter && !rows.length) partsTree.appendChild(el(`<li class="cad-parts__more">Ninguna pieza coincide.</li>`));
     const total = built.size;
-    let off = 0;
-    built.forEach((m) => { if (hidden.has(m)) off++; });
-    partsSummary.textContent = `${nf(total - off)} de ${nf(total)} piezas a la vista`;
+    let off = 0, ghosts = 0;
+    built.forEach((m) => { if (hidden.has(m)) off++; else if (model.ghost.has(m)) ghosts++; });
+    partsSummary.textContent = `${nf(total - off)} de ${nf(total)} piezas a la vista${ghosts ? ` · ${nf(ghosts)} transparentes` : ""}`;
     q("parts-undo").disabled = !assembly.undo.length;
     const unbuilt = tree.root.all.length - total;
     partsUnbuilt.hidden = unbuilt <= 0;
@@ -1359,8 +1806,8 @@ export function openCadViewerModal(options = {}) {
   }
 
   function showAllHidden() {
-    if (!model || !assembly || !model.hidden.size) return;
-    commitHidden(new Set());
+    if (!model || !assembly || (!model.hidden.size && !model.ghost.size)) return;
+    commitState({ hidden: new Set(), ghost: new Set() });
   }
 
   // --- Cierre y liberación -------------------------------------------------
@@ -1373,7 +1820,14 @@ export function openCadViewerModal(options = {}) {
       c.removeEventListener("pointerup", onPointerUp);
       c.removeEventListener("pointermove", onPointerMove);
       c.removeEventListener("pointerleave", onPointerLeave);
+      c.removeEventListener("pointercancel", onPointerCancel);
     }
+    stage.removeEventListener("pointerdown", onSectionDown, true);
+    onSectionUp();
+    hideTip();
+    disconnectMouse(false); // (sigue autorizado: se reconecta solo al abrir otro modelo)
+    activePointers.clear(); gestureMulti = false; lastTap = null;
+    selectionBox.hidden = true;
     if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null; }
     measurements.slice().forEach(removeMeasurement);
     if (pending) cancelPending();
@@ -1381,7 +1835,8 @@ export function openCadViewerModal(options = {}) {
     overlays.slice().forEach(removeOverlay);
     if (controls) { controls.removeEventListener("change", requestRender); controls.dispose(); controls = null; }
     if (sectionHelper) { disposeObject3D(sectionHelper); sectionHelper = null; }
-    sectionPlane = null; sectionShading = null; section.on = false; section.flip = false; section.t = 0.5;
+    sectionPlane = null; sectionShading = null; sectionHandle = null; section.on = false; section.flip = false; section.t = 0.5; section.vector = null; section.cap = true;
+    if (assembly && assembly.highlight) { disposeObject3D(assembly.highlight); }
     assembly = null;
     partsTree.replaceChildren();
     root.querySelectorAll("[data-assembly]").forEach((b) => { b.hidden = true; });
@@ -1447,22 +1902,38 @@ export function openCadViewerModal(options = {}) {
   q("clear").addEventListener("click", clearMeasurements);
   // v98 · sección y piezas
   q("section-toggle").addEventListener("click", () => { if (model) setSection({ on: !section.on }); });
+  mouseBtn.addEventListener("click", () => { if (mouse3d) disconnectMouse(); else connectMouse(true); });
+  mouseCfgBtn.addEventListener("click", () => { mousePanel.hidden = !mousePanel.hidden; });
+  (() => { const inv = readInvert(); mousePanel.querySelectorAll("[data-invert]").forEach((c) => { c.checked = !!inv[c.dataset.invert]; c.addEventListener("change", () => { const v = readInvert(); v[c.dataset.invert] = c.checked; writeInvert(v); }); }); })();
+  q("projection").addEventListener("click", () => { if (camera) { const kind = camera.isOrthographicCamera ? "persp" : "ortho"; writeProjection(kind); setProjection(kind); } });
   q("section-close").addEventListener("click", () => setSection({ on: false }));
-  sectionBox.querySelectorAll("[data-axis]").forEach((b) => b.addEventListener("click", () => setSection({ axis: b.dataset.axis, t: 0.5 })));
+  sectionBox.querySelectorAll("[data-axis]").forEach((b) => b.addEventListener("click", () => setSection({ axis: b.dataset.axis, vector: null, t: 0.5 })));
+  q("section-face").addEventListener("click", () => { if (!model) return; setMode("section-face"); if (mode === "section-face" && !section.on) { section.on = true; applySection(); } refreshSectionUi(); });
+  q("section-cap").addEventListener("click", () => setSection({ cap: !section.cap }));
   sectionSlider.addEventListener("input", () => setSection({ t: Number(sectionSlider.value) / 1000 }));
   q("section-flip").addEventListener("click", () => setSection({ flip: !section.flip }));
   q("section-plane").addEventListener("click", () => setSection({ showPlane: !section.showPlane }));
   root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
   q("parts-show-all").addEventListener("click", showAllHidden);
   q("show-all-toolbar").addEventListener("click", showAllHidden);
-  q("parts-hide-all").addEventListener("click", () => { if (assembly) commitHidden(new Set(assembly.tree.root.all)); });
+  q("parts-hide-all").addEventListener("click", () => { if (assembly) commitState({ hidden: new Set(assembly.tree.root.all), ghost: new Set() }); });
   q("parts-invert").addEventListener("click", () => {
     if (!assembly) return;
     const next = new Set();
     assembly.tree.root.all.forEach((m) => { if (!model.hidden.has(m)) next.add(m); });
-    commitHidden(next);
+    commitState({ hidden: next, ghost: new Set() });
   });
-  q("parts-undo").addEventListener("click", undoHidden);
+  q("parts-undo").addEventListener("click", undoState);
+  explodeSlider.addEventListener("input", applyExplode);
+  ghostSlider.addEventListener("input", () => { if (!model) return; ghostReadout.textContent = `${ghostSlider.value} %`; setCadGhostOpacity(model, Number(ghostSlider.value) / 100); requestRender(); });
+  q("sel-hide").addEventListener("click", () => { if (assembly && assembly.selected) commitState(hideToggled(assembly.selected, curState(), builtCadMeshes(model))); });
+  q("sel-ghost").addEventListener("click", () => { if (assembly && assembly.selected) commitState(ghostToggled(assembly.selected, curState(), builtCadMeshes(model))); });
+  q("sel-solo").addEventListener("click", () => {
+    if (!assembly || !assembly.selected) return;
+    const others = soloOthers.value === "hidden" ? "hidden" : "ghost";
+    commitState(isIsolated(assembly.tree, assembly.selected, curState(), others) ? { hidden: new Set(), ghost: new Set() } : isolatedState(assembly.tree, assembly.selected, others));
+  });
+  q("sel-close").addEventListener("click", () => selectNode(null));
   partsSearch.addEventListener("input", () => renderPartsTree());
   partsUnbuilt.querySelector("button").addEventListener("click", (e) => showAllParts(e.currentTarget));
   colorSelect.addEventListener("change", () => { colorPref = colorSelect.value; writeColorMode(colorPref); applyColor(); });
@@ -1476,6 +1947,7 @@ export function openCadViewerModal(options = {}) {
     buildGrid();
     createControls();
     applyView("iso");
+    buildCube();
   });
 
   if (onUploadStep) {

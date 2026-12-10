@@ -165,3 +165,46 @@ export function filterAssemblyNodes(tree, query) {
   visit(tree.root, false);
   return show;
 }
+
+// ---- v101 · piezas transparentes («fantasma»): el estado de visibilidad es `{ hidden: Set, ghost: Set }` (mallas de origen). Oculto manda sobre transparente. ----
+
+/** ¿Está todo el nodo transparente (`all`), nada (`none`) o a medias (`some`)? Las mallas sin construir (`built`) no cuentan. */
+export function nodeGhost(node, ghost, built = null) {
+  let on = 0, off = 0;
+  for (const m of node.all) { if (built && !built.has(m)) continue; if (ghost.has(m)) on++; else off++; }
+  if (!on) return "none";
+  return off ? "some" : "all";
+}
+
+const copyState = (st) => ({ hidden: new Set(st.hidden), ghost: new Set(st.ghost) });
+
+/** El ojo: oculta el nodo (y lo saca de transparente) o, si estaba todo oculto, lo muestra. */
+export function hideToggled(node, state, built = null) {
+  const next = copyState(state);
+  const hide = nodeVisibility(node, state.hidden, built) !== "none";
+  node.all.forEach((m) => { if (hide) { next.hidden.add(m); next.ghost.delete(m); } else next.hidden.delete(m); });
+  return next;
+}
+
+/** El fantasma: pone el nodo transparente (y lo muestra), o, si ya estaba todo transparente, lo vuelve a su estado normal. */
+export function ghostToggled(node, state, built = null) {
+  const next = copyState(state);
+  const on = nodeGhost(node, state.ghost, built) !== "all" || node.all.some((m) => state.hidden.has(m));
+  node.all.forEach((m) => { if (on) { next.ghost.add(m); next.hidden.delete(m); } else next.ghost.delete(m); });
+  return next;
+}
+
+/** «Solo esto»: el nodo normal y el resto oculto (`others = "hidden"`) o transparente (`"ghost"`). */
+export function isolatedState(tree, node, others = "ghost") {
+  const keep = new Set(node.all);
+  const next = { hidden: new Set(), ghost: new Set() };
+  tree.root.all.forEach((m) => { if (!keep.has(m)) (others === "hidden" ? next.hidden : next.ghost).add(m); });
+  return next;
+}
+
+/** ¿Está el resto aislado ahora mismo (el nodo normal y todo lo demás en `others`)? Sirve para que «◎» deshaga el aislamiento. */
+export function isIsolated(tree, node, state, others = "ghost") {
+  const target = isolatedState(tree, node, others);
+  const same = (a, b) => a.size === b.size && [...a].every((m) => b.has(m));
+  return same(state.hidden, target.hidden) && same(state.ghost, target.ghost);
+}

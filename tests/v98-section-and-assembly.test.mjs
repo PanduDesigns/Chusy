@@ -266,7 +266,7 @@ if (THREE && occt) {
   check("la sección empieza cerrada y sin plano de corte", ui("section").hidden === true && last().clippingPlanes.length === 0);
   click(ui("section-toggle")); await tick(20);
   const plane = () => last().clippingPlanes[0];
-  check("✂️ Sección: se abre el panel, hay UN plano de corte de Three.js (X, a mitad de la placa: la placa va de -50 a 50) y el plano se dibuja", ui("section").hidden === false && last().clippingPlanes.length === 1 && eqJ(plane().normal.toArray(), [-1, 0, 0]) && Math.abs(plane().constant) < 0.01 && lastScene.children.some((c) => c.matrixAutoUpdate === false && c.type === "Group"), plane() && plane().constant);
+  check("✂️ Sección: se abre el panel, hay UN plano de corte de Three.js (X, a mitad de la placa: la placa va de -50 a 50) y el plano se dibuja", ui("section").hidden === false && last().clippingPlanes.length === 1 && eqJ(plane().normal.toArray(), [-1, 0, 0]) && Math.abs(plane().constant) < 0.01 && lastScene.children.some((c) => c.userData && c.userData.sectionHelper), plane() && plane().constant);
   check("…con el texto de la posición y el eje X marcado", /^X = 0 mm$/.test(ui("section-readout").textContent) && $('[data-axis="x"]').classList.contains("is-active"));
   const slider = ui("section-slider");
   slider.value = "250"; slider.dispatchEvent(new window.Event("input", { bubbles: true })); await tick(10);
@@ -275,23 +275,24 @@ if (THREE && occt) {
   check("«Invertir lado» da la vuelta al plano (normal +X, constante 25)", eqJ(plane().normal.toArray(), [1, 0, 0]) && Math.abs(plane().constant - 25) < 0.01);
   click($('[data-axis="z"]')); await tick(10);
   check("eje Z: plano horizontal a mitad de altura y se recoloca a la mitad", Math.abs(plane().normal.z) === 1 && /^Z = /.test(ui("section-readout").textContent) && Math.abs(slider.value - 500) < 1);
-  const helperCount = () => lastScene.children.filter((c) => c.matrixAutoUpdate === false).length;
+  const helperCount = () => lastScene.children.filter((c) => c.userData && c.userData.sectionHelper).length;
   click(ui("section-plane")); await tick(10);
-  check("«▦ Plano» oculta el cuadro del plano pero el corte sigue", helperCount() === 0 && last().clippingPlanes.length === 1);
+  const frames = () => lastScene.children.filter((c) => c.userData && c.userData.sectionHelper).reduce((n, h) => n + h.children[0].children.filter((k) => k.type === "LineSegments").length, 0); // (v101: el helper siempre lleva tapa y bolita; el marco es el «plano»)
+  check("«▦ Plano» oculta el cuadro del plano (el marco) pero el corte sigue", frames() === 0 && helperCount() === 1 && last().clippingPlanes.length === 1);
   click(ui("section-plane")); await tick(10);
-  check("…y lo vuelve a enseñar (una sola vez, sin duplicar)", helperCount() === 1);
+  check("…y lo vuelve a enseñar (una sola vez, sin duplicar)", helperCount() === 1 && frames() === 1);
   // medir solo sobre lo que se ve
   click(ui("section-close")); await tick(10);
   check("quitar la sección: sin plano de corte, panel cerrado y sin cuadro", last().clippingPlanes.length === 0 && ui("section").hidden === true && helperCount() === 0);
   click($('[data-mode="point-to-point"]'));
-  pointerClick(500, 400); await tick(10);
+  pointerClick(540, 400); await tick(10); // (un poco a un lado del centro: en el centro puede estar la bolita del corte, que se agarra antes que medir)
   check("sin sección, un clic en el centro de la placa pone el punto A (hay pieza)", $$(".cad-viewer-marker").length === 1, $('[data-cad="hint"]').textContent);
   click(ui("clear")); click($('[data-mode="point-to-point"]'));
   click(ui("section-toggle")); await tick(10);
   click(ui("section-flip")); // (el lado invertido se recuerda al cerrar la sección: se vuelve al de serie)
   click($('[data-axis="x"]')); slider.value = "0"; slider.dispatchEvent(new window.Event("input", { bubbles: true })); await tick(10);
   click($('[data-mode="point-to-point"]'));
-  pointerClick(500, 400); await tick(10);
+  pointerClick(540, 400); await tick(10);
   check("con la sección dejando fuera casi toda la placa, un clic sobre lo cortado NO mide (no hay nada a la vista)", $$(".cad-viewer-marker").length === 0 && /Haz clic sobre la pieza/.test($('[data-cad="hint"]').textContent), $('[data-cad="hint"]').textContent);
   h.close(); clearBody();
 
@@ -307,6 +308,7 @@ if (THREE && occt) {
   check("el ojo de una pieza la oculta (61 a la vista, fila tachada, modelo con 1 pieza invisible) y Deshacer se activa", /61 de 62/.test(ui("parts-summary").textContent) && shown() === 61 && rows().filter((r) => r.dataset.state === "none").length === 1 && ui("parts-undo").disabled === false);
   click(ui("parts-undo")); await tick(10);
   check("↩ Deshacer la vuelve a mostrar", shown() === 62 && /62 de 62/.test(ui("parts-summary").textContent) && ui("parts-undo").disabled === true);
+  ui("solo-others").value = "hidden"; // (v101: por defecto «◎» deja el resto transparente; aquí se prueba el modo «oculto»)
   click(leafRows()[1].querySelector(".cad-part__solo")); await tick(10);
   check("«◎» deja SOLO esa pieza", shown() === 1 && /1 de 62/.test(ui("parts-summary").textContent));
   click(leafRows()[1].querySelector(".cad-part__solo")); await tick(10);

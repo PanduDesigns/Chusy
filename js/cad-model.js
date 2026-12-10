@@ -223,6 +223,8 @@ export function boundaryEdgePositions(positions, index, faces) {
 
 const nextTick = () => new Promise((r) => setTimeout(r, 0));
 
+export const GHOST_OPACITY = 0.18;
+
 /** Estado compartido de una construcción (la síncrona y la asíncrona usan exactamente las mismas funciones). */
 function createBuildContext(THREE, { edgeAngle, color, edgeColor, edgeMode }) {
   const group = new THREE.Group();
@@ -238,6 +240,12 @@ function createBuildContext(THREE, { edgeAngle, color, edgeColor, edgeMode }) {
     // v98 · materiales «invisibles»: una malla fusionada con piezas ocultas se dibuja por grupos (visibles / ocultos), ver setCadMeshesHidden
     hiddenMaterial: new THREE.MeshBasicMaterial({ visible: false }),
     hiddenLineMaterial: new THREE.LineBasicMaterial({ visible: false }),
+    // v101 · piezas transparentes («fantasma»): se dibujan con estos materiales (translúcidos, sin escribir profundidad) y los rayos las atraviesan
+    ghostMaterial: new THREE.MeshStandardMaterial({
+      color, metalness: 0.15, roughness: 0.6, side: THREE.DoubleSide, transparent: true, opacity: GHOST_OPACITY, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+    }),
+    ghostLineMaterial: new THREE.LineBasicMaterial({ color: edgeColor, transparent: true, opacity: 0.28, depthWrite: false }),
     nextSource: 0,
   };
 }
@@ -258,17 +266,21 @@ export function cadMeshOfTriangle(part, tri) {
   return sourceOfTriangle(part.sources, tri);
 }
 
-/** ¿El impacto de un rayo (`intersection` de THREE.Raycaster) cae en una pieza oculta? Raycaster no mira `visible`, así que hay que preguntarlo. */
+/**
+ * ¿El impacto de un rayo (`intersection` de THREE.Raycaster) cae en una pieza que no cuenta? Oculta O transparente (v101: los rayos atraviesan las piezas
+ * fantasma, para medir y elegir lo que hay detrás). Raycaster no mira `visible`, así que hay que preguntarlo.
+ */
 export function isCadHitHidden(model, intersection) {
-  if (!model || !model.hidden || !model.hidden.size || !intersection || !intersection.object) return false;
+  if (!model || !intersection || !intersection.object) return false;
+  if (!(model.hidden && model.hidden.size) && !(model.ghost && model.ghost.size)) return false;
   const part = model.parts[intersection.object.userData.partIndex];
   if (!part || !Number.isInteger(intersection.faceIndex)) return false;
-  return model.hidden.has(cadMeshOfTriangle(part, intersection.faceIndex));
+  return isCadMeshHidden(model, cadMeshOfTriangle(part, intersection.faceIndex));
 }
 
-/** ¿Está oculta la malla de origen `meshIndex`? (para descartar caras de piezas ocultas al buscar bordes, etc.) */
+/** ¿Está oculta o transparente la malla de origen `meshIndex`? (para descartar caras de piezas que no cuentan al buscar bordes, etc.) */
 export function isCadMeshHidden(model, meshIndex) {
-  return !!(model && model.hidden && model.hidden.has(meshIndex));
+  return !!(model && ((model.hidden && model.hidden.has(meshIndex)) || (model.ghost && model.ghost.has(meshIndex))));
 }
 
 /** Los índices de malla ya dibujados (las de la vista simplificada que no se han construido no cuentan). */
@@ -276,6 +288,210 @@ export function builtCadMeshes(model) {
   const out = new Set();
   model.parts.forEach((p) => p.sources.forEach((s) => out.add(s.mesh)));
   return out;
+}
+
+/**
+ * v98/v101 · Estado de cada malla de origen: normal, OCULTA (`hidden`) o TRANSPARENTE (`ghost`; oculto manda). Una pieza que es una sola malla se
+ * cambia con `mesh.visible` y su material. Una malla FUSIONADA (modelos pesados) se dibuja por grupos del mismo buffer: tramos con el material normal,
+ * el invisible o el translúcido, así los índices de triángulo no cambian (los clics, las caras y las medidas siguen valiendo) y las llamadas de dibujo
+ * solo crecen con los tramos alternos. Si hay tapas de sección (setCadSectionCaps) siguen el mismo estado.
+ */
+export function setCadMeshStates(model, { hidden = model.hidden, ghost = model.ghost } = {}) {
+  const ctx = model._ctx;
+  const H = new Set(hidden || []);
+  const G = new Set([...(ghost || [])].filter((m) => !H.has(m)));
+  model.hidden = H;
+  model.ghost = G;
+  const stateOf = (m) => (H.has(m) ? 1 : G.has(m) ? 2 : 0);
+  const matsOf = (st) => (st === 2 ? [ctx.ghostMaterial, ctx.ghostLineMaterial] : [ctx.material, ctx.edgeMaterial]);
+  model.parts.forEach((part) => {
+    const srcs = part.sources;
+    const states = srcs.map((src) => stateOf(src.mesh));
+    part.geometry.clearGroups();
+    part.edges.geometry.clearGroups();
+    const first = states[0];
+    if (states.every((st) => st === first)) {
+      part.mesh.visible = first !== 1;
+      const [mat, line] = matsOf(first);
+      part.mesh.material = mat;
+      part.edges.material = line;
+      setPartCaps(part, ctx, first === 0 ? "normal" : "off");
+      return;
+    }
+    part.mesh.visible = true;
+    part.mesh.material = [ctx.material, ctx.hiddenMaterial, ctx.ghostMaterial];
+    part.edges.material = [ctx.edgeMaterial, ctx.hiddenLineMaterial, ctx.ghostLineMaterial];
+    let a = 0;
+    while (a < srcs.length) {
+      const state = states[a];
+      let b = a;
+      while (b + 1 < srcs.length && states[b + 1] === state) b++;
+      const f = srcs[a], l = srcs[b];
+      part.geometry.addGroup(f.tri0 * 3, (l.tri0 + l.triN - f.tri0) * 3, state);
+      const edgeCount = l.edge0 + l.edgeN - f.edge0;
+      if (edgeCount > 0) part.edges.geometry.addGroup(f.edge0, edgeCount, state);
+      a = b + 1;
+    }
+    setPartCaps(part, ctx, "groups");
+  });
+}
+
+/** Compatibilidad (v98): ocultar un conjunto de mallas sin tocar las transparentes. */
+export function setCadMeshesHidden(model, hiddenSet) {
+  setCadMeshStates(model, { hidden: hiddenSet, ghost: model.ghost });
+}
+
+/** Opacidad de las piezas transparentes (0–1). */
+export function setCadGhostOpacity(model, opacity) {
+  const o = Math.min(1, Math.max(0.02, Number.isFinite(opacity) ? opacity : GHOST_OPACITY));
+  model._ctx.ghostMaterial.opacity = o;
+  model._ctx.ghostLineMaterial.opacity = Math.min(1, o * 1.6);
+}
+
+/** Pone el material translúcido al día con el principal (colores por vértice, alámbrico…). Se llama tras cambiar el modo de color o el alámbrico. */
+export function syncCadGhost(model) {
+  const ctx = model._ctx;
+  const g = ctx.ghostMaterial, m = ctx.material;
+  if (g.vertexColors !== m.vertexColors || g.wireframe !== m.wireframe) { g.vertexColors = m.vertexColors; g.wireframe = m.wireframe; g.needsUpdate = true; }
+  g.color.copy(m.color);
+}
+
+// ---- v101 · tapas de la sección (stencil), explosionado y resaltado de piezas ----------------------------------------------------------
+
+/** Los dos materiales «de plantilla» (stencil) de la tapa: las caras traseras suman 1 y las delanteras restan 1 donde hay material; no dibujan nada. */
+function capMaterials(ctx) {
+  if (!ctx.capMats) {
+    const { THREE } = ctx;
+    const common = { colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc };
+    ctx.capMats = {
+      back: new THREE.MeshBasicMaterial({ ...common, side: THREE.BackSide, stencilFail: THREE.IncrementWrapStencilOp, stencilZFail: THREE.IncrementWrapStencilOp, stencilZPass: THREE.IncrementWrapStencilOp }),
+      front: new THREE.MeshBasicMaterial({ ...common, side: THREE.FrontSide, stencilFail: THREE.DecrementWrapStencilOp, stencilZFail: THREE.DecrementWrapStencilOp, stencilZPass: THREE.DecrementWrapStencilOp }),
+    };
+  }
+  return ctx.capMats;
+}
+
+/** Las tapas de una pieza siguen su estado (normal → se ven; oculta o transparente → no; mallas fusionadas con estados mezclados → los mismos grupos). */
+function setPartCaps(part, ctx, mode) {
+  if (!part.capBack) return;
+  const mats = capMaterials(ctx);
+  const on = !!ctx.capsOn && mode !== "off";
+  part.capBack.visible = part.capFront.visible = on;
+  part.capBack.material = mode === "groups" ? [mats.back, ctx.hiddenMaterial, ctx.hiddenMaterial] : mats.back;
+  part.capFront.material = mode === "groups" ? [mats.front, ctx.hiddenMaterial, ctx.hiddenMaterial] : mats.front;
+}
+
+/**
+ * Activa o quita las tapas de la sección: por cada pieza dos mallas hijas (mismo buffer, solo escriben en el stencil, `renderOrder` 1) que cuentan cuántas veces
+ * atraviesa un rayo el material tras el corte. El cuadro del plano (cad-viewer-modal.js, `renderOrder` 2) se pinta SOLO donde la cuenta no es 0 = dentro del sólido,
+ * y limpia el stencil al terminar. Necesita un renderer con `stencil: true`. No cambia triángulos ni índices.
+ */
+export function setCadSectionCaps(model, enabled) {
+  const ctx = model._ctx;
+  const { THREE } = ctx;
+  ctx.capsOn = !!enabled;
+  const mats = capMaterials(ctx);
+  model.parts.forEach((part) => {
+    if (enabled && !part.capBack) {
+      part.capBack = new THREE.Mesh(part.geometry, mats.back);
+      part.capFront = new THREE.Mesh(part.geometry, mats.front);
+      [part.capBack, part.capFront].forEach((m) => { m.renderOrder = 1; m.frustumCulled = false; m.userData.isCap = true; part.mesh.add(m); });
+    }
+  });
+  model.capsOn = ctx.capsOn;
+  setCadMeshStates(model);
+}
+
+/** El centro (caja envolvente) de cada malla de origen, en su sitio (antes de explosionar). `Map(malla → [x, y, z])`. */
+export function cadSourceCenters(model) {
+  const out = new Map();
+  model.parts.forEach((part) => {
+    const base = part.basePos || part.geometry.getAttribute("position").array;
+    part.sources.forEach((src) => {
+      if (!src.center) {
+        let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+        for (let v = src.v0; v < src.v0 + src.vN; v++) {
+          const x = base[3 * v], y = base[3 * v + 1], z = base[3 * v + 2];
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+        src.center = src.vN ? [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2] : null;
+      }
+      if (src.center) out.set(src.mesh, src.center);
+    });
+  });
+  return out;
+}
+
+/**
+ * v101 · Explosiona el modelo: desplaza los vértices (y las aristas) de cada malla de origen por `offsets` (`Map(malla → [dx, dy, dz])`, ver cad-explode.js);
+ * `null` o vacío lo deja todo en su sitio. Se parte siempre de las posiciones originales (`part.basePos`, copia hecha la primera vez), así que ir y volver no acumula
+ * error. Los triángulos y los índices no cambian; las cajas envolventes de Three.js se recalculan al usarse y las piezas desplazadas no se descartan por visibilidad.
+ */
+export function setCadExplode(model, offsets) {
+  let any = false;
+  model.parts.forEach((part) => {
+    const pos = part.geometry.getAttribute("position");
+    const epos = part.edges.geometry.getAttribute("position");
+    const moves = part.sources.some((src) => offsets && offsets.get(src.mesh));
+    if (!moves && !part.explodedNow) return;
+    if (!part.basePos) { part.basePos = Float32Array.from(pos.array); part.baseEdge = Float32Array.from(epos.array); }
+    part.sources.forEach((src) => {
+      const o = (offsets && offsets.get(src.mesh)) || [0, 0, 0];
+      for (let v = src.v0; v < src.v0 + src.vN; v++) for (let k = 0; k < 3; k++) pos.array[3 * v + k] = part.basePos[3 * v + k] + o[k];
+      for (let v = src.edge0; v < src.edge0 + src.edgeN; v++) for (let k = 0; k < 3; k++) epos.array[3 * v + k] = part.baseEdge[3 * v + k] + o[k];
+    });
+    pos.needsUpdate = true; epos.needsUpdate = true;
+    part.geometry.boundingSphere = null; part.geometry.boundingBox = null;
+    part.edges.geometry.boundingSphere = null; part.edges.geometry.boundingBox = null;
+    part.explodedNow = moves;
+    part.mesh.frustumCulled = !moves;
+    part.edges.frustumCulled = !moves;
+    if (moves) any = true;
+  });
+  model.exploded = any || model.parts.some((p) => p.explodedNow);
+}
+
+/** La caja envolvente (mundo, con las posiciones de ahora) de un conjunto de mallas de origen: `{ min, max, size }` o `null`. */
+export function cadMeshesBounds(model, meshSet) {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  model.parts.forEach((part) => {
+    const pos = part.geometry.getAttribute("position").array;
+    part.sources.forEach((src) => {
+      if (!meshSet.has(src.mesh)) return;
+      for (let v = src.v0; v < src.v0 + src.vN; v++) {
+        const x = pos[3 * v], y = pos[3 * v + 1], z = pos[3 * v + 2];
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+      }
+    });
+  });
+  if (!Number.isFinite(x0)) return null;
+  return { min: [x0, y0, z0], max: [x1, y1, z1], size: [x1 - x0, y1 - y0, z1 - z0] };
+}
+
+/** Una malla translúcida con los triángulos de unas mallas de origen (una pieza o un conjunto), para resaltarla encima. `null` si no hay nada. */
+export function createCadPartHighlight(THREE, model, meshSet, color) {
+  const pos = [], idx = [];
+  model.parts.forEach((part) => {
+    const p = part.geometry.getAttribute("position").array;
+    const ix = part.geometry.index.array;
+    part.sources.forEach((src) => {
+      if (!meshSet.has(src.mesh) || !src.vN) return;
+      const base = pos.length / 3 - src.v0;
+      for (let v = src.v0; v < src.v0 + src.vN; v++) pos.push(p[3 * v], p[3 * v + 1], p[3 * v + 2]);
+      for (let t = src.tri0 * 3; t < (src.tri0 + src.triN) * 3; t++) idx.push(ix[t] + base);
+    });
+  });
+  if (!idx.length) return null;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geometry.setIndex(idx);
+  const material = new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: 0.4, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.renderOrder = 3;
+  mesh.userData.isHighlight = true;
+  return mesh;
 }
 
 /**
@@ -292,6 +508,7 @@ export function applyCadColorMode(model, mode) {
     ctx.material.vertexColors = false;
     ctx.material.color.set(ctx.baseColor);
     ctx.material.needsUpdate = true;
+    syncCadGhost(model);
     return;
   }
   model.parts.forEach((part) => {
@@ -314,42 +531,9 @@ export function applyCadColorMode(model, mode) {
   ctx.material.vertexColors = true;
   ctx.material.color.set(0xffffff); // el color de cada vértice manda (se multiplica por el del material)
   ctx.material.needsUpdate = true;
+  syncCadGhost(model);
 }
 
-/**
- * v98 · Oculta las mallas de origen de `hiddenSet` (Set de índices del resultado de occt-import-js) y muestra el resto.
- * Una pieza que es una sola malla se oculta con `mesh.visible`. Una malla FUSIONADA (modelos pesados) se dibuja por grupos del mismo
- * buffer: tramos visibles con el material normal y tramos ocultos con uno invisible, así los índices de triángulo no cambian (los clics, las
- * caras y las medidas siguen valiendo) y el número de llamadas de dibujo solo crece con los tramos alternos.
- */
-export function setCadMeshesHidden(model, hiddenSet) {
-  const ctx = model._ctx;
-  const hidden = new Set(hiddenSet || []);
-  model.hidden = hidden;
-  model.parts.forEach((part) => {
-    const srcs = part.sources;
-    if (srcs.length === 1) { part.mesh.visible = !hidden.has(srcs[0].mesh); return; }
-    const off = srcs.filter((s) => hidden.has(s.mesh)).length;
-    part.geometry.clearGroups();
-    part.edges.geometry.clearGroups();
-    if (off === 0) { part.mesh.visible = true; part.mesh.material = ctx.material; part.edges.material = ctx.edgeMaterial; return; }
-    if (off === srcs.length) { part.mesh.visible = false; return; }
-    part.mesh.visible = true;
-    part.mesh.material = [ctx.material, ctx.hiddenMaterial];
-    part.edges.material = [ctx.edgeMaterial, ctx.hiddenLineMaterial];
-    let a = 0;
-    while (a < srcs.length) {
-      const state = hidden.has(srcs[a].mesh) ? 1 : 0;
-      let b = a;
-      while (b + 1 < srcs.length && (hidden.has(srcs[b + 1].mesh) ? 1 : 0) === state) b++;
-      const first = srcs[a], last = srcs[b];
-      part.geometry.addGroup(first.tri0 * 3, (last.tri0 + last.triN - first.tri0) * 3, state);
-      const edgeCount = last.edge0 + last.edgeN - first.edge0;
-      if (edgeCount > 0) part.edges.geometry.addGroup(first.edge0, edgeCount, state);
-      a = b + 1;
-    }
-  });
-}
 
 /**
  * Añade una malla de occt-import-js (o una fusión de varias) como una pieza del modelo. Devuelve cuántos triángulos tiene (0 si no se añadió).
@@ -375,7 +559,13 @@ function addPart(ctx, m, srcs = null) {
   const triCount = Math.floor(index.length / 3);
   const sources = [];
   let tri0 = 0;
-  (srcs && srcs.length ? srcs : [{ mesh: ctx.nextSource++, tris: triCount }]).forEach((s) => { sources.push({ mesh: s.mesh, tri0, triN: s.tris, edge0: 0, edgeN: 0, color: colorOrNull(s.color) }); tri0 += s.tris; });
+  const vCount0 = Math.floor(pos.length / 3);
+  let v0 = 0;
+  (srcs && srcs.length ? srcs : [{ mesh: ctx.nextSource++, tris: triCount }]).forEach((s, i, all) => {
+    const vN = Number.isFinite(s.verts) ? s.verts : all.length === 1 ? vCount0 : 0; // los vértices de cada malla fusionada van seguidos (v101: para explosionar y resaltar)
+    sources.push({ mesh: s.mesh, tri0, triN: s.tris, edge0: 0, edgeN: 0, v0, vN, color: colorOrNull(s.color) });
+    tri0 += s.tris; v0 += vN;
+  });
   if (sources.some((src) => src.color)) ctx.hasColors = true;
   const triToFace = new Uint32Array(triCount).fill(NO_FACE);
   const partFaces = [];
@@ -439,7 +629,7 @@ function finishModel(ctx) {
   const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
   const center = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
   const radius = Math.sqrt(size[0] ** 2 + size[1] ** 2 + size[2] ** 2) / 2 || 1;
-  return { group, parts, faces, bounds: { min, max, size, center, radius }, material: ctx.material, hidden: new Set(), colorMode: "gray", hasColors: ctx.hasColors, _ctx: ctx };
+  return { group, parts, faces, bounds: { min, max, size, center, radius }, material: ctx.material, hidden: new Set(), ghost: new Set(), exploded: false, colorMode: "gray", hasColors: ctx.hasColors, _ctx: ctx };
 }
 
 /**
@@ -449,17 +639,18 @@ function finishModel(ctx) {
 function* plannedParts(occtResult, groups) {
   const meshes = (occtResult && occtResult.meshes) || [];
   const trisOf = (m) => (m && m.index && m.index.array ? Math.floor(m.index.array.length / 3) : 0);
+  const vertsOf = (m) => (m && m.attributes && m.attributes.position && m.attributes.position.array ? Math.floor(m.attributes.position.array.length / 3) : 0);
   for (const g of groups) {
-    if (g.length === 1) { yield { mesh: meshes[g[0]], srcs: [{ mesh: g[0], tris: trisOf(meshes[g[0]]), color: meshes[g[0]] && meshes[g[0]].color }] }; continue; }
+    if (g.length === 1) { yield { mesh: meshes[g[0]], srcs: [{ mesh: g[0], tris: trisOf(meshes[g[0]]), verts: vertsOf(meshes[g[0]]), color: meshes[g[0]] && meshes[g[0]].color }] }; continue; }
     const usable = g.filter((i) => { const m = meshes[i]; return m && m.attributes && m.attributes.position && m.attributes.position.array && m.index && m.index.array; });
-    yield { mesh: mergeOcctMeshes(g.map((i) => meshes[i])), srcs: usable.map((i) => ({ mesh: i, tris: trisOf(meshes[i]), color: meshes[i].color })) };
+    yield { mesh: mergeOcctMeshes(g.map((i) => meshes[i])), srcs: usable.map((i) => ({ mesh: i, tris: trisOf(meshes[i]), verts: vertsOf(meshes[i]), color: meshes[i].color })) };
   }
 }
 
 /** Sin plan: una pieza por cada malla del STEP, con su índice como malla de origen. */
 function* plainParts(occtResult) {
   const meshes = (occtResult && occtResult.meshes) || [];
-  for (let i = 0; i < meshes.length; i++) yield { mesh: meshes[i], srcs: [{ mesh: i, tris: meshes[i] && meshes[i].index && meshes[i].index.array ? Math.floor(meshes[i].index.array.length / 3) : 0, color: meshes[i] && meshes[i].color }] };
+  for (let i = 0; i < meshes.length; i++) yield { mesh: meshes[i], srcs: [{ mesh: i, tris: meshes[i] && meshes[i].index && meshes[i].index.array ? Math.floor(meshes[i].index.array.length / 3) : 0, verts: meshes[i] && meshes[i].attributes && meshes[i].attributes.position && meshes[i].attributes.position.array ? Math.floor(meshes[i].attributes.position.array.length / 3) : 0, color: meshes[i] && meshes[i].color }] };
 }
 
 /**
@@ -522,7 +713,8 @@ export async function extendCadModel(THREE, model, occtResult, groups, { onProgr
     }
   }
   if (onProgress) onProgress(groups.length, groups.length);
-  setCadMeshesHidden(model, model.hidden); // las piezas nuevas respetan lo que ya estaba oculto
+  if (ctx.capsOn) setCadSectionCaps(model, true); // las piezas nuevas también llevan tapa
+  setCadMeshStates(model); // las piezas nuevas respetan lo que ya estaba oculto o transparente
   model.hasColors = ctx.hasColors;
   if (model.colorMode !== "gray") applyCadColorMode(model, model.colorMode); // …y el modo de color elegido
   ctx.group.updateMatrixWorld(true);

@@ -25,6 +25,20 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 101,
+    date: "2026-12-10",
+    title: "Visor 3D: piezas transparentes, explosionado, elegir con un clic, sección mejorada, ortográfica, cubo de vistas, ratón 3D y táctil",
+    items: [
+      "Piezas transparentes: el botón «◌» de cada pieza o conjunto en la pestaña «Piezas» las deja translúcidas (con deslizador de transparencia), y «◎ Ver solo esta» deja el resto transparente (o oculto, a tu elección). Los clics y las medidas atraviesan lo transparente.",
+      "Explosionado: un deslizador separa las piezas del ensamblaje desde el centro para ver cómo se monta.",
+      "Elegir una pieza con un clic (o un toque) en el 3D: se resalta en azul, sale su ficha con el nombre y las medidas, y se puede ocultar, poner transparente o ver sola. Con el ratón quieto sobre una pieza sale su nombre.",
+      "Sección mejorada: tapa de color en la zona cortada, una bolita naranja para arrastrar el plano con el ratón y «🎯 Por una cara» para cortar por una cara plana que elijas.",
+      "Vista ortográfica además de perspectiva (botón «Perspectiva / Ortográfica») y un cubo de vistas en la esquina que gira con la cámara: pulsa una cara para ir a esa vista (frontal, trasera, planta, inferior, derecha e izquierda).",
+      "Ratón 3D de 3Dconnexion: botón «🖲 Ratón 3D» (en Chrome o Edge) para mover la cámara con tu SpaceMouse, con ajustes para invertir cada movimiento. Sin probar todavía con el aparato.",
+      "Táctil (tablet): botones y controles más grandes, un dedo gira, dos dedos acercan y desplazan, toca para elegir o medir y doble toque en el vacío ajusta la vista.",
+    ],
+  },
+  {
     id: 100,
     date: "2026-12-05",
     title: "Visor 3D: las piezas con sus colores originales y un selector de color",

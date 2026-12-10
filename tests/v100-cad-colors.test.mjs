@@ -196,11 +196,11 @@ if (THREE && occt) {
 {
   const idx = read("index.html");
   const linkVersions = [...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((x) => Number(x[1]));
-  eq("index.html: los 15 <link> con el mismo ?v=100", [new Set(linkVersions).size, linkVersions.length, linkVersions[0]], [1, 15, 100]);
-  eq("package.json y package-lock.json: 100.0.0", [JSON.parse(read("package.json")).version, JSON.parse(read("package-lock.json")).version], ["100.0.0", "100.0.0"]);
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 100; la entrega actual la fija el último test de versión)", [new Set(linkVersions).size, linkVersions.length, linkVersions[0] >= 100], [1, 15, true]);
+  check("package.json y package-lock.json: versión ≥ 100 y la misma", parseInt(JSON.parse(read("package.json")).version, 10) >= 100 && JSON.parse(read("package.json")).version === JSON.parse(read("package-lock.json")).version);
   const { RELEASES } = await import("../js/whats-new.js");
   const r = RELEASES.find((x) => x.id === 100);
-  check("Novedades: la 100 es la más reciente y habla de los colores y el selector", !!r && RELEASES[0] === r && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && /color/i.test(JSON.stringify(r)) && /selector/i.test(JSON.stringify(r)) && r.items.every((t) => t.length > 20));
+  check("Novedades: la 100 existe y habla de los colores y el selector", !!r && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && /color/i.test(JSON.stringify(r)) && /selector/i.test(JSON.stringify(r)) && r.items.every((t) => t.length > 20));
   const vm = read("js/components/cad-viewer-modal.js");
   check("el visor aplica el color antes del primer dibujo y tras «Mostrar todas las piezas»", /applyColor\(\); \/\/ v100: antes del primer dibujo/.test(vm) && /applyColor\(\); \/\/ \(las piezas que llegan ahora/.test(vm));
   const readme = read("README.md");
