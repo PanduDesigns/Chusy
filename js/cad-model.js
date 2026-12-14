@@ -22,6 +22,7 @@
 // ============================================================================
 import { buildFaceDescriptor, groupCoplanarTriangles, snapPointToTriangle } from "./cad-viewer.js";
 import { partColorLinear } from "./cad-colors.js";
+import { meshProperties, combineProperties, isReliable } from "./cad-mass.js";
 
 const NO_FACE = 0xffffffff;
 
@@ -192,33 +193,46 @@ export function mergeOcctMeshes(meshes) {
   return { name: "merged", attributes: { position: { array: position }, ...(normal ? { normal: { array: normal } } : {}) }, index: { array: index }, brep_faces: brepFaces };
 }
 
-/** Segmentos (pares de puntos) de los BORDES de las caras B-Rep: las aristas que solo recorre un triángulo de su cara. Float32Array de 6 por segmento. */
+/**
+ * Segmentos (pares de puntos) de los BORDES de las caras B-Rep: las aristas que solo recorre un triángulo de su cara. Float32Array de 6 por segmento.
+ * v102: sin `Map`. Cada cara reúne las claves de sus aristas (`menor·vértices + mayor`) en un Float64Array, las ordena (ordenar es nativo y muy rápido en trozos
+ * pequeños) y se quedan las que aparecen UNA vez. Es ~4 veces más rápido que el `Map` en un ensamblaje de 6.000 piezas (y no deja basura al recolector); el orden de los
+ * segmentos dentro de cada cara ya no es el de aparición, pero solo se usa para dibujarlos. Las caras de un mismo modelo no comparten vértices, así que no hace falta
+ * contar entre caras.
+ */
 export function boundaryEdgePositions(positions, index, faces) {
   const verts = positions.length / 3;
-  const count = new Map();
-  const ends = [];
-  faces.forEach((f) => {
+  let total = 0;
+  for (const f of faces) total += f.triangles.length * 3;
+  const keys = new Float64Array(total);
+  const single = new Uint8Array(total); // 1 = la arista de esta posición aparece una sola vez
+  let off = 0, count = 0;
+  for (const f of faces) {
     const tris = f.triangles;
+    const start = off;
     for (let i = 0; i < tris.length; i++) {
-      const t = tris[i];
-      const a = index[3 * t], b = index[3 * t + 1], c = index[3 * t + 2];
-      for (let e = 0; e < 3; e++) {
-        const u = e === 0 ? a : e === 1 ? b : c;
-        const w = e === 0 ? b : e === 1 ? c : a;
-        const key = u < w ? u * verts + w : w * verts + u;
-        const prev = count.get(key);
-        if (prev === undefined) count.set(key, 1); else count.set(key, prev + 1);
-        if (prev === undefined) ends.push(u, w);
-      }
+      const t = tris[i] * 3;
+      const a = index[t], b = index[t + 1], c = index[t + 2];
+      keys[off++] = a < b ? a * verts + b : b * verts + a;
+      keys[off++] = b < c ? b * verts + c : c * verts + b;
+      keys[off++] = c < a ? c * verts + a : a * verts + c;
     }
-  });
-  const out = [];
-  for (let k = 0; k < ends.length; k += 2) {
-    const u = ends[k], w = ends[k + 1];
-    if (count.get(u < w ? u * verts + w : w * verts + u) !== 1) continue;
-    out.push(positions[3 * u], positions[3 * u + 1], positions[3 * u + 2], positions[3 * w], positions[3 * w + 1], positions[3 * w + 2]);
+    const face = keys.subarray(start, off);
+    face.sort();
+    for (let i = 0; i < face.length; i++) {
+      if ((i === 0 || face[i] !== face[i - 1]) && (i === face.length - 1 || face[i] !== face[i + 1])) { single[start + i] = 1; count++; }
+    }
   }
-  return new Float32Array(out);
+  const out = new Float32Array(count * 6);
+  let o = 0;
+  for (let i = 0; i < total; i++) {
+    if (!single[i]) continue;
+    const key = keys[i];
+    const u = Math.floor(key / verts), w = key - u * verts;
+    out[o++] = positions[3 * u]; out[o++] = positions[3 * u + 1]; out[o++] = positions[3 * u + 2];
+    out[o++] = positions[3 * w]; out[o++] = positions[3 * w + 1]; out[o++] = positions[3 * w + 2];
+  }
+  return out;
 }
 
 const nextTick = () => new Promise((r) => setTimeout(r, 0));
@@ -449,6 +463,39 @@ export function setCadExplode(model, offsets) {
     if (moves) any = true;
   });
   model.exploded = any || model.parts.some((p) => p.explodedNow);
+}
+
+/**
+ * v102 · Volumen, superficie y centro de gravedad de un conjunto de mallas de origen, calculados sobre las posiciones EN SU SITIO (si el modelo está explosionado se
+ * usan las originales) y guardados en la fuente. Devuelve `{ volume, area, center, used, unreliable: [mallas], perMesh: Map(malla → { volume, area, center, size, reliable }) }`.
+ */
+export function cadMassOf(model, meshSet) {
+  const perMesh = new Map();
+  const list = [];
+  const unreliable = [];
+  model.parts.forEach((part) => {
+    const pos = part.basePos || part.geometry.getAttribute("position").array;
+    const idx = part.geometry.index.array;
+    part.sources.forEach((src) => {
+      if (!meshSet.has(src.mesh)) return;
+      if (!src.mass) {
+        const props = meshProperties(pos, idx, src.tri0, src.triN);
+        let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+        for (let v = src.v0; v < src.v0 + src.vN; v++) {
+          const x = pos[3 * v], y = pos[3 * v + 1], z = pos[3 * v + 2];
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+        }
+        const size = src.vN ? [x1 - x0, y1 - y0, z1 - z0] : [0, 0, 0];
+        const flipped = props.volume < 0; // malla orientada hacia dentro: el volumen sale negativo; se toma el valor absoluto
+        const volume = Math.abs(props.volume);
+        src.mass = { volume, area: props.area, center: props.center, size, reliable: isReliable({ volume }, size), flipped };
+      }
+      perMesh.set(src.mesh, src.mass);
+      if (src.mass.reliable) list.push(src.mass); else unreliable.push(src.mesh);
+    });
+  });
+  const total = combineProperties(list);
+  return { volume: total.volume, area: total.area, center: total.center, used: total.used, unreliable, perMesh };
 }
 
 /** La caja envolvente (mundo, con las posiciones de ahora) de un conjunto de mallas de origen: `{ min, max, size }` o `null`. */

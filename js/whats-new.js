@@ -25,6 +25,21 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 102,
+    date: "2026-12-11",
+    title: "Visor 3D en tablets sin cierres, lista de piezas, captura, notas en el 3D, atajos, peso estimado y sombreado opcional",
+    items: [
+      "Tablets e iPads: si al abrir un ensamblaje pesado la página se recargaba sola por falta de memoria, ahora el visor lo detecta, abre la pieza con una malla más simplificada (hasta que quepa) y avisa de ello. En tablets se usa una malla más ligera desde el principio, menos memoria gráfica y no se ofrece «Calidad alta» en piezas pesadas.",
+      "«📋 Lista de piezas» (despiece): agrupa las piezas iguales (Tornillo ×40) con sus medidas y, con el material elegido, su peso. Se copia y se pega en Excel o se descarga como CSV.",
+      "«📷 Captura»: copia o descarga una imagen PNG de lo que ves (con cotas y notas, y el nombre de la pieza y la fecha) y se puede adjuntar a la tarea.",
+      "«📌 Nota»: deja una nota clavada en un punto de la pieza, ligada a la tarea; quien abra el visor la ve como un marcador numerado y puede resolverla. Hay que publicar las reglas de Firestore nuevas.",
+      "Atajos de teclado (pulsa ? para verlos) y buscador de piezas dentro del 3D (/ o Ctrl+K): escribes el nombre, se elige la pieza y la cámara se acerca a ella.",
+      "Pestaña «Masa»: peso, volumen, superficie y centro de gravedad estimados con el material que elijas (acero, aluminio, inox…), de todo lo que se ve o de la pieza elegida.",
+      "«Sombreado (AO)»: oscurece los huecos y las esquinas para leer mejor las formas; se activa y desactiva (apagado de serie).",
+      "Las piezas pesadas se leen y se dibujan algo más rápido.",
+    ],
+  },
+  {
     id: 101,
     date: "2026-12-10",
     title: "Visor 3D: piezas transparentes, explosionado, elegir con un clic, sección mejorada, ortográfica, cubo de vistas, ratón 3D y táctil",

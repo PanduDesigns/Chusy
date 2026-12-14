@@ -208,3 +208,21 @@ export function isIsolated(tree, node, state, others = "ghost") {
   const same = (a, b) => a.size === b.size && [...a].every((m) => b.has(m));
   return same(state.hidden, target.hidden) && same(state.ghost, target.ghost);
 }
+
+/**
+ * Busca piezas y conjuntos por nombre (v102: el buscador del 3D). Todas las palabras, sin mayúsculas ni tildes; primero los que EMPIEZAN por lo escrito, luego los
+ * que lo contienen, y a igualdad las piezas antes que los conjuntos. Máximo `limit` resultados.
+ */
+export function findAssemblyNodes(tree, query, limit = 10) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const scored = [];
+  for (const n of tree.nodes) {
+    const f = fold(n.name);
+    if (!words.every((w) => f.includes(w))) continue;
+    const starts = f.startsWith(words[0]) ? 0 : 1;
+    scored.push({ n, score: starts * 2 + (n.kind === "part" ? 0 : 1) });
+  }
+  scored.sort((a, b) => a.score - b.score || a.n.name.localeCompare(b.n.name, "es", { numeric: true }));
+  return scored.slice(0, limit).map((x) => x.n);
+}

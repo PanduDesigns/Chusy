@@ -510,6 +510,22 @@ service cloud.firestore {
       allow update, delete: if isActiveUser() && (resource.data.createdBy == request.auth.uid || isAdmin());
     }
 
+    // ---- v102: notas clavadas en el visor 3D (`cadNotes`): una por documento, ligada al STEP que se ve (`fileKey`).
+    // Las ve cualquiera con la cuenta activa y las crea quien las escribe (`authorId` = su uid). Marcarlas como resueltas o reabrirlas
+    // puede cualquier cuenta activa (solo esos campos); cambiar el texto o borrarlas, su autora o un admin.
+    match /cadNotes/{noteId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser()
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.fileKey is string && request.resource.data.fileKey.size() > 0
+        && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+        && request.resource.data.point is list && request.resource.data.point.size() == 3;
+      allow update: if isActiveUser() && (
+        resource.data.authorId == request.auth.uid || isAdmin() ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['resolved', 'resolvedBy', 'resolvedByName', 'resolvedAt']));
+      allow delete: if isActiveUser() && (resource.data.authorId == request.auth.uid || isAdmin());
+    }
+
     // ---- Etiquetas (vocabulario compartido: nombre + color) ----
     match /tags/{tagId} {
       allow read: if isActiveUser();

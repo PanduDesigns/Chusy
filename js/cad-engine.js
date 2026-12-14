@@ -50,14 +50,40 @@ export const CAD_MAX_FILE_BYTES = 150 * 1024 * 1024;
 //   fast     ensamblajes y piezas muy pesadas: «vista simplificada»
 // ---------------------------------------------------------------------------
 const preset = (linearDeflection, angularDeflection) => Object.freeze({ linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection, angularDeflection });
-export const CAD_TESSELLATION = Object.freeze({ normal: null, medium: preset(0.004, 0.7), fast: preset(0.015, 1.0) });
+//   ultra    (v102) último recurso en tablets y móviles: la memoria de un iPad no aguanta un ensamblaje grande con el teselado «fast» y la pestaña se cierra sola
+export const CAD_TESSELLATION = Object.freeze({ normal: null, medium: preset(0.004, 0.7), fast: preset(0.015, 1.0), ultra: preset(0.035, 1.4) });
 export const CAD_MEDIUM_FROM_BYTES = 3 * 1024 * 1024;
 export const CAD_FAST_FROM_BYTES = 10 * 1024 * 1024;
+// v102 · En tablets (iPad, Android) los umbrales bajan: la pestaña tiene bastante menos memoria que un ordenador y, si se agota, el navegador la recarga sin avisar.
+export const CAD_MEDIUM_FROM_BYTES_MOBILE = 1.5 * 1024 * 1024;
+export const CAD_FAST_FROM_BYTES_MOBILE = 4 * 1024 * 1024;
+export const CAD_ULTRA_FROM_BYTES_MOBILE = 12 * 1024 * 1024;
+export const CAD_TESSELLATION_LADDER = Object.freeze(["normal", "medium", "fast", "ultra"]);
 
-/** El teselado que se usa para un STEP de `byteLength` bytes: `'normal' | 'medium' | 'fast'`. */
-export function tessellationFor(byteLength) {
+/**
+ * ¿Es un dispositivo con poca memoria por pestaña (iPad, iPhone, tablets y móviles Android, o con `navigator.deviceMemory` ≤ 4 GB)? Un iPad con Safari de
+ * escritorio se presenta como «MacIntel» con pantalla táctil. `nav` es para pruebas.
+ */
+export function isMemoryConstrainedDevice(nav = typeof navigator !== "undefined" ? navigator : null) {
+  if (!nav) return false;
+  const ua = String(nav.userAgent || "");
+  if (/iPad|iPhone|iPod|Android/i.test(ua)) return true;
+  if (nav.platform === "MacIntel" && Number(nav.maxTouchPoints) > 1) return true; // iPadOS
+  const gb = Number(nav.deviceMemory);
+  return Number.isFinite(gb) && gb > 0 && gb <= 4;
+}
+
+/** El teselado que se usa para un STEP de `byteLength` bytes: `'normal' | 'medium' | 'fast' | 'ultra'` (más grueso en dispositivos con poca memoria). */
+export function tessellationFor(byteLength, { constrained = false } = {}) {
   const n = Number(byteLength) || 0;
+  if (constrained) return n >= CAD_ULTRA_FROM_BYTES_MOBILE ? "ultra" : n >= CAD_FAST_FROM_BYTES_MOBILE ? "fast" : n >= CAD_MEDIUM_FROM_BYTES_MOBILE ? "medium" : "normal";
   return n >= CAD_FAST_FROM_BYTES ? "fast" : n >= CAD_MEDIUM_FROM_BYTES ? "medium" : "normal";
+}
+
+/** El siguiente teselado más grueso (`null` si ya es el más grueso o no se conoce). */
+export function coarserTessellation(name) {
+  const i = CAD_TESSELLATION_LADDER.indexOf(name);
+  return i >= 0 && i < CAD_TESSELLATION_LADDER.length - 1 ? CAD_TESSELLATION_LADDER[i + 1] : null;
 }
 
 /** Los parámetros de `ReadStepFile` de un teselado (`null` = los de la librería). */

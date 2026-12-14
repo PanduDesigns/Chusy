@@ -10,6 +10,7 @@
 //     storage          el servicio de Drive (downloadBlob)
 //     file             un File local .step/.stp (se mide al vuelo, sin subirlo a ningún sitio)
 //     onUploadStep     (File) => void — si se pasa, un STEP cargado en local se puede subir a la tarea desde aquí
+//     onAttachImage    (File) => void — si se pasa, «📷 Captura» ofrece adjuntar la imagen a la tarea (v102)
 //     deps             solo para pruebas: { loadEngine, startConversion, launch, copyCommand }
 //   Devuelve `{ close, ready }`; `ready` se resuelve cuando termina la carga inicial (con éxito o con un mensaje de error).
 //
@@ -23,19 +24,25 @@
 import { el, escapeHtml, showToast } from "../utils.js";
 import { formatBytes } from "../drive-files.js";
 import { isAbortError } from "../drive-storage.js";
-import { loadCadEngine, loadCadThree, CAD_MAX_FILE_BYTES, tessellationFor, tessellationParams } from "../cad-engine.js";
+import { loadCadEngine, loadCadThree, CAD_MAX_FILE_BYTES, tessellationFor, tessellationParams, isMemoryConstrainedDevice, coarserTessellation, CAD_TESSELLATION_LADDER } from "../cad-engine.js";
+import { markReading, clearReading, interruptedReading, readingId } from "../cad-crash-guard.js";
 import { parseStepAsync } from "../cad-parse.js";
 import { createIdbStore, readCadCache, writeCadCache, cadCacheKey } from "../cad-cache.js";
 import {
   describeModelFace, faceIdFromIntersection, snapIntersection, createFaceHighlight, disposeObject3D, worldUnitsPerPixel,
   summarizeMeshes, planCadBuild, planGroupsFor, buildCadModelAsync, extendCadModel,
-  cadMeshOfTriangle, isCadHitHidden, isCadMeshHidden, builtCadMeshes, setCadMeshStates, setCadGhostOpacity, syncCadGhost, setCadSectionCaps, setCadExplode, cadSourceCenters, cadMeshesBounds, createCadPartHighlight, applyCadColorMode, GHOST_OPACITY,
+  cadMeshOfTriangle, isCadHitHidden, isCadMeshHidden, builtCadMeshes, cadMassOf, setCadMeshStates, setCadGhostOpacity, syncCadGhost, setCadSectionCaps, setCadExplode, cadSourceCenters, cadMeshesBounds, createCadPartHighlight, applyCadColorMode, GHOST_OPACITY,
 } from "../cad-model.js";
 import { CAD_COLOR_MODES, CAD_COLOR_LABELS, resolveColorMode } from "../cad-colors.js";
 import { computeSectionPlane, isPointClipped, formatSectionPosition, installSectionShading, sectionQuad, sectionTForPoint, closestParamOnAxis, SECTION_AXES, SECTION_CAP_COLOR } from "../cad-section.js";
-import { buildAssemblyTree, nodeVisibility, nodeGhost, hideToggled, ghostToggled, isolatedState, isIsolated, filterAssemblyNodes } from "../cad-assembly.js";
+import { buildAssemblyTree, nodeVisibility, nodeGhost, hideToggled, ghostToggled, isolatedState, isIsolated, filterAssemblyNodes, findAssemblyNodes } from "../cad-assembly.js";
 import { computeExplodeOffsets, explodeFactor } from "../cad-explode.js";
 import { cubeFaces, cubeCameraTransform, CUBE_SIZE } from "../cad-cube.js";
+import { MASS_MATERIALS, materialDensity, massKg, fmtNum } from "../cad-mass.js";
+import { buildBomRows, bomTotals, bomToText } from "../cad-bom.js";
+import { composeCapture, canvasToBlob, captureFileName, copyImageToClipboard, downloadBlob } from "../cad-capture.js";
+import { SHORTCUTS, actionForKey, isTypingTarget } from "../cad-shortcuts.js";
+import { createAoPass } from "../cad-ao.js";
 import { connectSpaceMouse, spaceMouseMotion, navigateWithSpaceMouse } from "../cad-spacemouse.js";
 import {
   isDirect3dCadFile, isInventorNativeFile, getCadDisplayName, findCompanionStepAttachment, computePointToPointMeasurement,
@@ -98,6 +105,7 @@ export function openCadViewerModal(options = {}) {
   closeCadViewerModal();
   const {
     attachment = null, attachmentsPool = [], storage = null, file = null, title = "", onUploadStep = null,
+    onAttachImage = null, // v102: (File) => void — si se pasa, la captura se puede adjuntar a la tarea
     deps = {},
   } = options;
   // v94: con el visor real solo se carga Three.js en el hilo principal (el STEP se lee en un Worker: cad-parse.js); las pruebas inyectan
@@ -105,6 +113,10 @@ export function openCadViewerModal(options = {}) {
   const loadEngine = deps.loadEngine || ((o) => loadCadThree(o));
   const parseDeps = deps.loadEngine ? { workerFactory: null, loadEngine: deps.loadEngine, ...(deps.parseDeps || {}) } : (deps.parseDeps || {});
   const cacheStore = "cacheStore" in deps ? deps.cacheStore : createIdbStore(); // null = sin caché
+  // v102 · tablets y móviles: poca memoria por pestaña. Si se agota al leer un STEP el navegador recarga la página sin avisar; ver cad-crash-guard.js.
+  const constrained = "constrained" in deps ? !!deps.constrained : isMemoryConstrainedDevice();
+  const readingStore = "readingStorage" in deps ? deps.readingStorage : (() => { try { return window.localStorage; } catch (e) { return null; } })();
+  const coarserOf = (a, b) => (CAD_TESSELLATION_LADDER.indexOf(b) > CAD_TESSELLATION_LADDER.indexOf(a) ? b : a); // el más grueso de los dos
   const buildOptions = deps.buildOptions || {};
   const startConversion = deps.startConversion || startStepConversion;
   const launch = deps.launch || launchStepUrl;
@@ -131,6 +143,8 @@ export function openCadViewerModal(options = {}) {
             <button type="button" class="cad-viewer-btn is-active" data-toggle="edges" aria-pressed="true">Aristas CAD (Edges)</button>
             <button type="button" class="cad-viewer-btn" data-toggle="wireframe" aria-pressed="false">Alámbrico (Wireframe)</button>
             <button type="button" class="cad-viewer-btn" data-toggle="grid" aria-pressed="false">Rejilla/Ejes</button>
+            <button type="button" class="cad-viewer-btn" data-toggle="ao" aria-pressed="false" title="Oscurece los huecos y las esquinas para leer mejor las formas (puede ir más lenta, sobre todo en tablets)">Sombreado (AO)</button>
+            <label class="cad-viewer-select" data-cad="ao-label" hidden title="Cuánto oscurece">Intensidad <input type="range" min="20" max="150" step="5" value="80" data-cad="ao-intensity" aria-label="Intensidad del sombreado"></label>
             <label class="cad-viewer-select" title="Cómo se colorean las piezas: en gris, con los colores del STEP o cada pieza de un color">Color
               <select data-cad="color-mode">${CAD_COLOR_MODES.map((m) => `<option value="${m}">${CAD_COLOR_LABELS[m]}</option>`).join("")}</select>
             </label>
@@ -148,6 +162,13 @@ export function openCadViewerModal(options = {}) {
             <button type="button" class="cad-viewer-btn" data-cad="projection" aria-pressed="false" title="Cambia entre perspectiva y ortográfica">◇ Perspectiva</button>
             <button type="button" class="cad-viewer-btn" data-cad="spacemouse" aria-pressed="false" hidden title="Usa tu ratón 3Dconnexion (SpaceMouse) para mover la cámara">🖲 Ratón 3D</button>
             <button type="button" class="cad-viewer-btn" data-cad="spacemouse-config" hidden title="Invertir ejes del ratón 3D" aria-label="Ajustes del ratón 3D">⚙</button>
+          </div>
+          <div class="cad-viewer-group" role="group" aria-label="Herramientas">
+            <button type="button" class="cad-viewer-btn" data-cad="capture" aria-pressed="false" title="Captura de imagen de lo que ves (C)">📷 Captura</button>
+            <button type="button" class="cad-viewer-btn" data-cad="find" data-assembly hidden title="Buscar una pieza por su nombre y verla (/)">🔎 Buscar pieza</button>
+            <button type="button" class="cad-viewer-btn" data-cad="bom" data-assembly hidden title="Lista de piezas (despiece) para copiar o llevar a Excel (L)">📋 Lista de piezas</button>
+            <button type="button" class="cad-viewer-btn" data-mode="note" data-notes aria-pressed="false" hidden title="Clava una nota en un punto de la pieza para el equipo (N)">📌 Nota</button>
+            <button type="button" class="cad-viewer-btn" data-cad="help" aria-label="Atajos de teclado" title="Atajos de teclado (?)">⌨</button>
           </div>
           <div class="cad-viewer-group" role="group" aria-label="Sección y piezas">
             <button type="button" class="cad-viewer-btn" data-cad="section-toggle" aria-pressed="false" title="Corta el modelo con un plano para ver las piezas por dentro">✂️ Sección</button>
@@ -171,6 +192,47 @@ export function openCadViewerModal(options = {}) {
               </div>
             </div>
             <div class="cad-tip" data-cad="tip" hidden></div>
+            <div class="cad-note-editor" data-cad="note-editor" hidden role="dialog" aria-label="Nueva nota">
+              <strong>📌 Nueva nota</strong>
+              <div class="cad-note-editor__where" data-cad="note-where"></div>
+              <textarea data-cad="note-text" rows="4" maxlength="2000" placeholder="Escribe la nota (Ctrl+Intro para guardar)…" aria-label="Texto de la nota"></textarea>
+              <div class="cad-note-editor__actions"><button type="button" class="cad-viewer-btn" data-cad="note-cancel">Cancelar</button><button type="button" class="cad-viewer-btn is-active" data-cad="note-save">Guardar nota</button></div>
+            </div>
+            <div class="cad-note-card" data-cad="note-card" hidden role="dialog" aria-label="Nota">
+              <div class="cad-note-card__head"><strong data-cad="note-card-title"></strong><button type="button" class="cad-section__close" data-cad="note-card-close" aria-label="Cerrar la nota">✕</button></div>
+              <div class="cad-note-card__meta" data-cad="note-card-meta"></div>
+              <p class="cad-note-card__text" data-cad="note-card-text"></p>
+              <div class="cad-note-editor__actions">
+                <button type="button" class="cad-viewer-btn" data-cad="note-go">Ir allí</button>
+                <button type="button" class="cad-viewer-btn" data-cad="note-resolve">Resolver</button>
+                <button type="button" class="cad-viewer-btn" data-cad="note-delete" hidden>Borrar</button>
+              </div>
+            </div>
+            <div class="cad-capture" data-cad="capture-menu" hidden>
+              <strong>📷 Captura</strong>
+              <button type="button" class="cad-viewer-btn" data-cad="cap-copy">Copiar imagen</button>
+              <button type="button" class="cad-viewer-btn" data-cad="cap-download">Descargar PNG</button>
+              <button type="button" class="cad-viewer-btn" data-cad="cap-attach" hidden>Adjuntar a la tarea</button>
+              <p class="cad-capture__msg" data-cad="cap-msg"></p>
+            </div>
+            <div class="cad-finder" data-cad="finder" hidden role="dialog" aria-label="Buscar una pieza">
+              <input type="search" data-cad="finder-input" placeholder="Buscar una pieza por su nombre…" aria-label="Buscar una pieza" autocomplete="off">
+              <ul data-cad="finder-list" role="listbox"></ul>
+            </div>
+            <div class="cad-help" data-cad="help-box" hidden role="dialog" aria-label="Atajos de teclado">
+              <div class="cad-help__head"><strong>⌨ Atajos de teclado</strong><button type="button" class="cad-section__close" data-cad="help-close" aria-label="Cerrar la ayuda">✕</button></div>
+              <div class="cad-help__body" data-cad="help-body"></div>
+            </div>
+            <div class="cad-bom" data-cad="bom-box" hidden role="dialog" aria-label="Lista de piezas">
+              <div class="cad-bom__head">
+                <strong>📋 Lista de piezas</strong>
+                <label><input type="checkbox" data-cad="bom-visible"> Solo las visibles</label>
+                <label>Material <select data-cad="bom-material">${MASS_MATERIALS.map((m) => `<option value="${m.id}">${m.label}</option>`).join("")}</select></label>
+                <button type="button" class="cad-section__close" data-cad="bom-close" aria-label="Cerrar la lista">✕</button>
+              </div>
+              <div class="cad-bom__scroll"><table class="cad-bom__table"><thead><tr><th>Nº</th><th>Pieza</th><th>Cant.</th><th>Largo</th><th>Ancho</th><th>Alto</th><th>Vol. cm³</th><th>kg ud.</th><th>kg total</th></tr></thead><tbody data-cad="bom-body"></tbody></table></div>
+              <div class="cad-bom__foot"><span data-cad="bom-summary"></span><span class="cad-bom__actions"><button type="button" class="cad-viewer-btn" data-cad="bom-copy">Copiar</button><button type="button" class="cad-viewer-btn" data-cad="bom-csv">Descargar CSV</button></span></div>
+            </div>
             <div class="cad-cube" data-cad="cube" aria-label="Cubo de vistas: pulsa una cara para ir a esa vista"><div class="cad-cube__scene" data-cad="cube-scene"></div></div>
             <div class="cad-mouse3d" data-cad="mouse3d" hidden>
               <strong>🖲 Ratón 3D</strong>
@@ -202,10 +264,29 @@ export function openCadViewerModal(options = {}) {
             <div class="cad-viewer-tabs" role="tablist" data-cad="tabs">
               <button type="button" role="tab" class="cad-viewer-tab is-active" data-tab="measures" aria-selected="true">Medidas</button>
               <button type="button" role="tab" class="cad-viewer-tab" data-tab="parts" aria-selected="false" hidden>Piezas</button>
+              <button type="button" role="tab" class="cad-viewer-tab" data-tab="mass" aria-selected="false">Masa</button>
+              <button type="button" role="tab" class="cad-viewer-tab" data-tab="notes" aria-selected="false" hidden>Notas<span class="cad-viewer-tab__badge" data-cad="notes-count"></span></button>
             </div>
             <div class="cad-viewer-tabpane" data-pane="measures">
               <ol class="cad-viewer-measures" data-cad="measures"></ol>
               <p class="cad-viewer-panel__empty" data-cad="measures-empty">Elige 📏 Punto a Punto, 📐 Cara a Cara o ⌀ Diámetro y haz clic sobre la pieza.</p>
+            </div>
+            <div class="cad-viewer-tabpane" data-pane="notes" hidden>
+              <label class="cad-mass__check"><input type="checkbox" data-cad="notes-resolved"> Mostrar también las resueltas</label>
+              <ol class="cad-notes__list" data-cad="notes-list"></ol>
+              <p class="cad-viewer-panel__empty" data-cad="notes-empty">Aún no hay notas en esta pieza. Pulsa «📌 Nota» (o N) y haz clic en el punto donde quieres dejarla: la verá quien abra esta pieza.</p>
+            </div>
+            <div class="cad-viewer-tabpane" data-pane="mass" hidden>
+              <label class="cad-mass__row">Material
+                <select data-cad="mass-material">${MASS_MATERIALS.map((m) => `<option value="${m.id}">${m.label}${m.density ? ` · ${String(m.density).replace(".", ",")} g/cm³` : ""}</option>`).join("")}</select>
+              </label>
+              <label class="cad-mass__row" data-cad="mass-custom-row" hidden>Densidad (g/cm³)
+                <input type="number" min="0.01" step="0.01" value="7.85" data-cad="mass-density">
+              </label>
+              <dl class="cad-mass__list" data-cad="mass-list"></dl>
+              <label class="cad-mass__check"><input type="checkbox" data-cad="mass-cog"> Marcar el centro de gravedad en el 3D</label>
+              <p class="cad-mass__scope" data-cad="mass-scope"></p>
+              <p class="cad-mass__note">Estimación a partir de la malla: fiable en sólidos cerrados. Las curvas son polígonos inscritos, así que el volumen sale algo por debajo (muy poco con la malla normal; más con «simplificada»). Todo el conjunto se calcula con el mismo material.</p>
             </div>
             <div class="cad-viewer-tabpane" data-pane="parts" hidden>
               <input type="search" class="cad-parts__search" data-cad="parts-search" placeholder="Buscar pieza…" aria-label="Buscar pieza">
@@ -283,7 +364,8 @@ export function openCadViewerModal(options = {}) {
   let measureSeq = 0;
   const measurements = [];
   const overlays = [];
-  const toggles = { edges: true, wireframe: false, grid: false };
+  const toggles = { edges: true, wireframe: false, grid: false, ao: (() => { try { return localStorage.getItem("chusy_cad_viewer_ao") === "1"; } catch { return false; } })() }; // v102: ao = oclusión ambiental (apagada de serie)
+  const aoIntensityStored = (() => { try { const v = Number(localStorage.getItem("chusy_cad_viewer_ao_intensity")); return Number.isFinite(v) && v > 0 ? Math.min(1.5, v) : 0.8; } catch { return 0.8; } })();
   let downPoint = null;
   let localStepFile = null;
   let uploadBtn = null; // «Subir este .STEP a la tarea»: solo con un STEP cargado en local y dibujado (y no subido ya)
@@ -318,6 +400,7 @@ export function openCadViewerModal(options = {}) {
   }
 
   function showError(text, { download = false } = {}) {
+    finishReading(); // un error controlado no es un cierre por memoria: se quita la marca
     const node = el(`<div class="cad-viewer-need cad-viewer-need--error"><div class="cad-viewer-need__icon">⚠️</div><p data-cad="error-text"></p><div class="cad-viewer-need__actions"></div></div>`);
     node.querySelector('[data-cad="error-text"]').textContent = text;
     const actions = node.querySelector(".cad-viewer-need__actions");
@@ -407,13 +490,16 @@ export function openCadViewerModal(options = {}) {
   const nf = (n) => Number(n).toLocaleString("es-ES");
 
   /** v94: lee el STEP (en un Worker si se puede) enseñando el tiempo transcurrido; cerrar el visor lo cancela. */
+  let readingKey = null; // v102: identifica la pieza que se está leyendo (nombre + tamaño) para la marca anti-cierre
   async function readStep(buffer, tess, bytes) {
     parseAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
     const started = Date.now();
     let phase = "Procesando la geometría…";
     const note = bytes >= CAD_NOTE_FROM_BYTES
       ? "Es una pieza pesada: se lee en segundo plano y tarda un poco; la próxima vez que la abras en este navegador será casi instantáneo. Puedes cerrar el visor para cancelar."
+        + (constrained ? " En una tablet la memoria es justa: si la página se recargara sola, se volverá a abrir con una malla más simplificada." : "")
       : "";
+    if (readingStore && readingKey) markReading(readingStore, readingKey, tess); // (v102) si la pestaña muere leyendo, esta marca queda y la próxima vez se lee más grueso
     const paint = () => { if (!closed && !model) showStatus(`${phase} ${fmtElapsed(Date.now() - started)}`, null, note); };
     paint();
     const timer = setInterval(paint, 1000);
@@ -423,8 +509,10 @@ export function openCadViewerModal(options = {}) {
     } finally {
       clearInterval(timer);
       parseAbort = null;
+      // (v102) la marca NO se quita aquí: sigue hasta que la pieza esté construida y dibujada (buildSceneAsync), porque en una tablet la memoria también puede agotarse al construir
     }
   }
+  const finishReading = () => { if (readingStore) clearReading(readingStore); };
 
   async function loadBuffer(getBuffer, name, size, meta = {}, { forceTess = null } = {}) {
     if (closed) return;
@@ -440,7 +528,21 @@ export function openCadViewerModal(options = {}) {
       // v94: teselado según el tamaño y caché de la malla ya leída (IndexedDB). Con el tamaño conocido (adjuntos de Drive, archivos locales)
       // se mira la caché ANTES de bajar o leer el archivo: si está, no se descarga nada (la 2.ª vez que se abre la pieza es casi instantáneo).
       const keyFor = (t, bytes) => cadCacheKey({ id: meta.id || "", name, size: size || bytes, lastModified: meta.lastModified || 0, tess: t });
-      let tess = forceTess || (size ? tessellationFor(size) : null);
+      // v102 · ¿murió la lectura anterior de ESTA pieza (la pestaña se cerró por falta de memoria)? Entonces ahora, un teselado más grueso.
+      readingKey = readingId(name, size);
+      let minTess = null, crashNote = null;
+      const dead = readingStore ? interruptedReading(readingStore, readingKey) : null;
+      if (dead) {
+        clearReading(readingStore);
+        minTess = coarserTessellation(dead.tess);
+        if (!minTess) {
+          showError(`«${name}» se quedó sin memoria al abrirla incluso con la malla más simplificada, y la página se recargó. Ábrela desde un ordenador, o cierra otras pestañas y aplicaciones e inténtalo de nuevo.`, { download: !!attachment && !localStepFile });
+          return;
+        }
+        crashNote = `La lectura anterior de esta pieza se interrumpió (memoria del dispositivo): se ha abierto con una malla más simplificada (${dead.tess} → ${minTess}). Las medidas siguen siendo exactas.`;
+      }
+      let tess = forceTess || (size ? tessellationFor(size, { constrained }) : null);
+      if (tess && minTess) tess = coarserOf(tess, minTess);
       let key = tess && size ? keyFor(tess, size) : null;
       let result = key && cacheStore ? await readCadCache(key, cacheStore) : null;
       if (closed) return;
@@ -454,15 +556,19 @@ export function openCadViewerModal(options = {}) {
       lastLoad = { getBuffer: () => (buffer ? Promise.resolve(buffer) : Promise.resolve(getBuffer()).then((b) => { buffer = b; return b; })), name, size, meta };
       if (!result) {
         const bytes = buffer.byteLength !== undefined ? buffer.byteLength : size;
-        tess = tess || tessellationFor(bytes);
+        tess = tess || tessellationFor(bytes, { constrained });
+        if (minTess) tess = coarserOf(tess, minTess);
         key = keyFor(tess, bytes);
         if (!size && cacheStore) { result = await readCadCache(key, cacheStore); if (closed) return; } // tamaño desconocido: segunda oportunidad con el real
       }
       const fromCache = !!result;
       if (fromCache) showStatus("Abriendo la pieza guardada en este navegador…");
-      else result = await readStep(buffer, tess, buffer.byteLength !== undefined ? buffer.byteLength : size);
+      else {
+        result = await readStep(buffer, tess, buffer.byteLength !== undefined ? buffer.byteLength : size);
+        if (constrained && !closed) buffer = null; // v102: en una tablet no se retiene el archivo leído (si hace falta «Calidad alta» se vuelve a pedir)
+      }
       if (closed) return;
-      await buildSceneAsync(eng, result, { tess, fromCache });
+      await buildSceneAsync(eng, result, { tess, fromCache, crashNote });
       if (closed) return;
       setMessage(null);
       if (!fromCache && cacheStore) writeCadCache(key, result, cacheStore); // sin esperar: no retrasa lo que ya se ve
@@ -474,6 +580,7 @@ export function openCadViewerModal(options = {}) {
   }
 
   function downloadAndLoad(att, note) {
+    notesKey = String(att.driveId || att.id || "") || null; // v102: las notas van ligadas al STEP que se ve
     abort = typeof AbortController !== "undefined" ? new AbortController() : null;
     if (note) subtitleEl.textContent = note;
     return loadBuffer(async () => {
@@ -491,14 +598,14 @@ export function openCadViewerModal(options = {}) {
   }
 
   // --- Escena --------------------------------------------------------------
-  async function buildSceneAsync(eng, result, { tess, fromCache }) {
+  async function buildSceneAsync(eng, result, { tess, fromCache, crashNote = null }) {
     const { THREE, OrbitControls } = eng;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true }); // (stencil: las tapas de la sección, v101)
     } catch (e) {
       throw new Error("Este navegador no puede crear el contexto gráfico WebGL necesario para el visor 3D.");
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, constrained ? 1.5 : 2)); // v102: menos memoria gráfica en tablets
     stage.insertBefore(renderer.domElement, stage.firstChild);
     renderer.domElement.className = "cad-viewer-canvas";
     scene = new THREE.Scene();
@@ -520,7 +627,7 @@ export function openCadViewerModal(options = {}) {
     });
     if (closed) { disposeObject3D(built.group); const e = new Error("Cancelado"); e.name = "AbortError"; throw e; }
     model = built;
-    buildInfo = { result, summaries, plan, tess, fromCache, allShown: !plan.simplified };
+    buildInfo = { result, summaries, plan, tess, fromCache, allShown: !plan.simplified, crashNote };
     scene.add(model.group);
     raycaster = new THREE.Raycaster();
     scratch.vec = new THREE.Vector3();
@@ -540,10 +647,12 @@ export function openCadViewerModal(options = {}) {
     sectionShading = installSectionShading(THREE, model.material); // v98: el interior de lo cortado sale en naranja
     if (renderer.debug) renderer.debug.onShaderError = () => { if (sectionShading) { console.warn("cad-viewer: el shader del interior en naranja no compiló; se usa el de serie."); sectionShading.disable(); requestRender(); } };
     setupAssembly(result);
+    startNotes(); // v102: las notas de este STEP (si se abrió desde un archivo de Drive)
     syncUploadButton();
     updateMeasureCursor();
     refreshHint();
     renderNotice();
+    finishReading(); // v102: leída, construida y dibujada: ya no hay riesgo de que la lectura «muera a medias»
     requestRender(); // v94: al construir una SEGUNDA escena en el mismo visor («Calidad alta», cargar otro archivo) `dirty` seguía en false y no se pintaba
     if (!raf) raf = requestAnimationFrame(frame);
   }
@@ -560,19 +669,25 @@ export function openCadViewerModal(options = {}) {
         label: "Mostrar todas las piezas", act: showAllParts,
       });
     }
+    if (buildInfo.crashNote) rows.push({ text: buildInfo.crashNote });
     if (tess !== "normal") {
-      rows.push({
-        text: "Malla simplificada para abrir antes: las medidas son exactas, pero las curvas se ven más poligonales.",
-        label: "Calidad alta", act: reloadHighQuality,
-      });
+      if (constrained && lastLoad && (lastLoad.size || 0) >= CAD_NOTE_FROM_BYTES) {
+        // v102: en una tablet no se ofrece leer en alta calidad una pieza pesada (otro cierre de la página)
+        rows.push({ text: "Malla simplificada para que quepa en la memoria de la tablet: las medidas son exactas, pero las curvas se ven más poligonales. Para ver más detalle abre la pieza desde un ordenador." });
+      } else {
+        rows.push({
+          text: "Malla simplificada para abrir antes: las medidas son exactas, pero las curvas se ven más poligonales.",
+          label: "Calidad alta", act: reloadHighQuality,
+        });
+      }
     }
     if (!rows.length) { noticeBox.hidden = true; return; }
     rows.forEach((r) => {
       const row = el(`<div class="cad-viewer-notice__row"><span></span><button type="button" class="cad-viewer-notice__btn"></button></div>`);
       row.firstElementChild.textContent = r.text;
       const btn = row.querySelector("button");
-      btn.textContent = r.label;
-      btn.addEventListener("click", () => r.act(btn));
+      if (!r.act) btn.remove();
+      else { btn.textContent = r.label; btn.addEventListener("click", () => r.act(btn)); }
       noticeBox.appendChild(row);
     });
     noticeBox.hidden = false;
@@ -654,6 +769,7 @@ export function openCadViewerModal(options = {}) {
     model.material.wireframe = toggles.wireframe; // (v98: un solo material compartido; las mallas con piezas ocultas llevan una lista de materiales)
     syncCadGhost(model); // v101: el material translúcido de las piezas fantasma sigue al principal
     if (gridGroup) gridGroup.visible = toggles.grid;
+    updateAo();
     root.querySelectorAll("[data-toggle]").forEach((b) => {
       const on = !!toggles[b.dataset.toggle];
       b.classList.toggle("is-active", on);
@@ -765,7 +881,7 @@ export function openCadViewerModal(options = {}) {
     const moved = (controls ? controls.update() : false) || movedByMouse;
     if (dirty || moved) {
       dirty = false;
-      renderer.render(scene, camera);
+      renderFrame();
       updateCube();
       updateOverlays();
     }
@@ -810,7 +926,8 @@ export function openCadViewerModal(options = {}) {
     });
     updateMeasureCursor();
     refreshHint();
-    if (mode === "hide-part") showTab("parts"); else if (mode !== "none" && mode !== "section-face") showTab("measures");
+    if (mode === "hide-part") showTab("parts"); else if (mode === "note") showTab("notes"); else if (mode !== "none" && mode !== "section-face") showTab("measures");
+    if (mode !== "note" && noteDraft) closeEditor();
     refreshSectionUi();
   }
 
@@ -823,7 +940,8 @@ export function openCadViewerModal(options = {}) {
     else if (mode === "face-to-face") {
       if (pending && pending.circle) setHint(`Cara a Cara: círculo ⌀ ${formatMm(round2(pending.circle.radius * 2))} elegido. Haz clic en una cara (o en otro círculo) para medir desde su centro. Esc cancela.`);
       else setHint(pending ? "Cara a Cara: haz clic en la segunda cara. Esc cancela." : "Cara a Cara: haz clic en la primera cara. Los círculos (violeta) se miden desde su centro.");
-    } else if (mode === "section-face") setHint("Corte por una cara: haz clic sobre una cara plana de la pieza y el corte pasará por ella.");
+    } else if (mode === "note") setHint("Nota: haz clic sobre la pieza, en el punto donde quieres dejarla.");
+    else if (mode === "section-face") setHint("Corte por una cara: haz clic sobre una cara plana de la pieza y el corte pasará por ella.");
     else if (mode === "hide-part") setHint("Ocultar pieza: haz clic en una pieza para quitarla de la vista (se recupera en la pestaña «Piezas», con «Mostrar todo» o con ↩ Deshacer).");
     else if (mode === "diameter") setHint("Diámetro: haz clic en el borde de un agujero, un eje o un disco (vale cerca del borde), o en su pared. Se iluminan en violeta.");
     else setHint(lastPointerType === "touch" ? "Un dedo gira · dos dedos acercan y desplazan · toca una pieza para elegirla · doble toque en el vacío ajusta la vista." : "Arrastra para girar · rueda para acercar · botón derecho para desplazar" + (assembly ? " · clic en una pieza para elegirla." : "."));
@@ -1041,6 +1159,7 @@ export function openCadViewerModal(options = {}) {
     const hit = pick(ev);
     if (mode === "hide-part") { clickHidePart(hit); return; }
     if (mode === "section-face") { clickSectionFace(hit); return; }
+    if (mode === "note") { clickNote(hit); return; }
     if (!hit && mode !== "diameter") { setHint("Haz clic sobre la pieza."); return; } // (⌀ Diámetro también acepta un clic junto al borde de un hueco)
     let customHint = false; // el clic dejó un aviso propio («elige otra cara…»): no se pisa con la ayuda genérica
     try {
@@ -1328,6 +1447,402 @@ export function openCadViewerModal(options = {}) {
     }
   }
 
+  // --- v102 · Notas clavadas en el 3D (ligadas al STEP, a la tarea y a quien las escribió) --------------------------------------------
+  const notesBtn = toolbar.querySelector('[data-mode="note"]'), notesTab = root.querySelector('[data-tab="notes"]');
+  const notesList = q("notes-list"), notesEmpty = q("notes-empty"), notesCount = q("notes-count"), notesResolved = q("notes-resolved");
+  const noteEditor = q("note-editor"), noteCard = q("note-card"), noteText = q("note-text");
+  let notesKey = null, notesStore = null, notesUnsub = null, notesData = [], notePins = [], noteOpenId = null, noteDraft = null, notesError = null;
+  const noteContext = () => ({ taskId: (attachment && attachment.taskId) || "", projectId: (attachment && attachment.projectId) || "" });
+
+  async function startNotes() {
+    stopNotes();
+    if (!notesKey) return;
+    try { notesStore = deps.notesStore || (await import("../data/cad-notes.js")).defaultCadNotesStore(); } catch (e) { return; }
+    if (closed || !model) return;
+    notesBtn.hidden = false; notesTab.hidden = false;
+    notesError = null;
+    notesUnsub = notesStore.subscribe(notesKey, (list) => { notesData = list; notesError = null; renderNotes(); }, (err) => { notesError = err; renderNotes(); });
+  }
+  function stopNotes() {
+    if (notesUnsub) { try { notesUnsub(); } catch (e) { /* ya estaba cerrada */ } notesUnsub = null; }
+    notePins.forEach((p) => removeOverlay(p.entry)); notePins = [];
+    notesData = []; noteOpenId = null; noteDraft = null;
+    noteEditor.hidden = true; noteCard.hidden = true;
+    notesBtn.hidden = true; notesTab.hidden = true; notesCount.textContent = "";
+    notesList.replaceChildren();
+  }
+  const noteWhen = (n) => { const d = n.createdAt && n.createdAt.seconds ? new Date(n.createdAt.seconds * 1000) : null; return d ? d.toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) + " " + d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }) : "ahora"; };
+
+  /** Pinta los marcadores numerados en el 3D y la lista del panel. Con el modelo explosionado los marcadores se esconden (sus puntos son los de las piezas en su sitio). */
+  function renderNotes() {
+    notePins.forEach((p) => removeOverlay(p.entry)); notePins = [];
+    const showResolved = notesResolved.checked;
+    notesList.replaceChildren();
+    const open = notesData.filter((n) => !n.resolved).length;
+    notesCount.textContent = notesData.length ? ` ${open}` : "";
+    notesEmpty.hidden = notesData.length > 0 && !notesError;
+    if (notesError) notesEmpty.textContent = "No se pudieron cargar las notas (¿se han publicado las reglas de Firestore de la v102?).";
+    notesData.forEach((n, i) => {
+      const num = i + 1;
+      if (n.resolved && !showResolved) return;
+      const li = el(`<li class="cad-notes__item"><button type="button" class="cad-notes__btn"><span class="cad-notes__num"></span><span class="cad-notes__body"><span class="cad-notes__text"></span><span class="cad-notes__meta"></span></span></button></li>`);
+      li.classList.toggle("is-resolved", !!n.resolved);
+      li.querySelector(".cad-notes__num").textContent = String(num);
+      li.querySelector(".cad-notes__text").textContent = n.text;
+      li.querySelector(".cad-notes__meta").textContent = `${n.authorName || "Alguien"} · ${noteWhen(n)}${n.partName ? ` · ${n.partName}` : ""}${n.resolved ? " · resuelta" : ""}`;
+      li.querySelector("button").addEventListener("click", () => openNote(n.id, true));
+      notesList.appendChild(li);
+      if (!model || model.exploded || !Array.isArray(n.point)) return;
+      const entry = addOverlay(`cad-viewer-pin${n.resolved ? " is-resolved" : ""}${noteOpenId === n.id ? " is-open" : ""}`, String(num), n.point);
+      entry.el.title = `${n.authorName || "Alguien"}: ${n.text.slice(0, 80)}`;
+      entry.el.addEventListener("click", (e) => { e.stopPropagation(); openNote(n.id, false); });
+      notePins.push({ id: n.id, entry });
+    });
+    if (noteOpenId) openNote(noteOpenId, false, true);
+  }
+
+  function openNote(id, go, refresh = false) {
+    const n = notesData.find((x) => x.id === id);
+    if (!n) { noteCard.hidden = true; noteOpenId = null; return; }
+    noteOpenId = id;
+    const num = notesData.indexOf(n) + 1;
+    const user = notesStore && notesStore.currentUser ? notesStore.currentUser() : null;
+    q("note-card-title").textContent = `Nota ${num}${n.resolved ? " · resuelta" : ""}`;
+    q("note-card-meta").textContent = `${n.authorName || "Alguien"} · ${noteWhen(n)}${n.partName ? ` · en «${n.partName}»` : ""}${n.resolved && n.resolvedByName ? ` · resuelta por ${n.resolvedByName}` : ""}`;
+    q("note-card-text").textContent = n.text;
+    q("note-resolve").textContent = n.resolved ? "Reabrir" : "Resolver";
+    q("note-delete").hidden = !(user && user.uid === n.authorId);
+    noteCard.hidden = false;
+    notePins.forEach((p) => p.entry.el.classList.toggle("is-open", p.id === id));
+    if (go && Array.isArray(n.point)) goToPoint(n.point);
+    void refresh;
+  }
+  function closeNote() { noteOpenId = null; noteCard.hidden = true; notePins.forEach((p) => p.entry.el.classList.remove("is-open")); }
+  function goToPoint(point) {
+    const { THREE } = engine;
+    const offset = camera.position.clone().sub(controls.target);
+    controls.target.set(point[0], point[1], point[2]);
+    camera.position.copy(controls.target).add(offset);
+    controls.update();
+    requestRender();
+  }
+
+  /** «📌 Nota»: un clic en la pieza abre el editor para escribir la nota en ese punto. */
+  function clickNote(hit) {
+    if (!notesKey || !notesStore) return;
+    if (!hit) { setHint("Nota: haz clic sobre la pieza, en el punto donde quieres dejarla."); return; }
+    if (model.exploded) { setHint("Para poner una nota vuelve el explosionado a 0 %: las notas van a la pieza en su sitio."); return; }
+    const node = assembly ? nodeOfHit(hit) : null;
+    const point = [hit.point.x, hit.point.y, hit.point.z].map((v) => Math.round(v * 1000) / 1000);
+    noteDraft = { point, partName: node ? node.name : "", entry: addOverlay("cad-viewer-pin is-open", "+", point) };
+    q("note-where").textContent = node ? `En «${node.name}»` : "En la pieza";
+    noteText.value = "";
+    noteEditor.hidden = false;
+    closeNote();
+    noteText.focus();
+  }
+  function closeEditor() {
+    if (noteDraft) { removeOverlay(noteDraft.entry); noteDraft = null; }
+    noteEditor.hidden = true;
+  }
+  async function saveNote() {
+    const text = noteText.value.trim();
+    if (!noteDraft || !text) { noteText.focus(); return; }
+    const user = notesStore.currentUser ? notesStore.currentUser() : null;
+    if (!user) { showToast("Inicia sesión para dejar una nota.", "error"); return; }
+    const draft = noteDraft;
+    q("note-save").disabled = true;
+    try {
+      await notesStore.add({ fileKey: notesKey, text, point: draft.point, partName: draft.partName, ...noteContext(), authorId: user.uid, authorName: user.name });
+      closeEditor();
+      setMode("none");
+      showToast("Nota guardada.");
+    } catch (e) {
+      showToast("No se pudo guardar la nota (¿están publicadas las reglas de Firestore de la v102?).", "error");
+    } finally { q("note-save").disabled = false; }
+  }
+
+  // --- v102 · Masa, peso y centro de gravedad -------------------------------------------------------------------------------------
+  const massSelect = q("mass-material"), massDensity = q("mass-density"), massCustomRow = q("mass-custom-row"), massList = q("mass-list"), massScope = q("mass-scope"), massCog = q("mass-cog");
+  const MATERIAL_KEY = "chusy_cad_viewer_material";
+  let material = (() => { try { const v = JSON.parse(localStorage.getItem(MATERIAL_KEY) || "null"); return v && MASS_MATERIALS.some((m) => m.id === v.id) ? v : { id: "steel", custom: 7.85 }; } catch { return { id: "steel", custom: 7.85 }; } })();
+  let cogMarker = null, cogOverlay = null;
+  const density = () => materialDensity(material.id, material.custom);
+  const shownMeshes = () => { const out = new Set(); builtCadMeshes(model).forEach((m) => { if (!model.hidden.has(m)) out.add(m); }); return out; };
+
+  function syncMaterialUi() {
+    [massSelect, q("bom-material")].forEach((sel) => { sel.value = material.id; });
+    massCustomRow.hidden = material.id !== "custom";
+    massDensity.value = String(material.custom);
+  }
+  function setMaterial(patch) {
+    material = { ...material, ...patch };
+    try { localStorage.setItem(MATERIAL_KEY, JSON.stringify(material)); } catch { /* sin almacenamiento */ }
+    syncMaterialUi();
+    refreshMass();
+    if (!bomBox.hidden) renderBom();
+  }
+
+  const kgText = (v) => (v === null ? "—" : `${fmtNum(v, v < 1 ? 3 : 2)} kg`);
+  function massBlock(title, props, bbox) {
+    const d = density();
+    const kg = props.volume > 0 && d ? massKg(props.volume, d) : null;
+    const rows = [
+      ["Peso", kgText(kg)],
+      ["Volumen", props.volume > 0 ? `${fmtNum(props.volume / 1000, 2)} cm³` : "—"],
+      ["Superficie", props.area > 0 ? `${fmtNum(props.area / 100, 1)} cm²` : "—"],
+      ["Centro de gravedad", props.center ? `X ${fmtNum(props.center[0], 1)} · Y ${fmtNum(props.center[1], 1)} · Z ${fmtNum(props.center[2], 1)} mm` : "—"],
+    ];
+    const wrap = el(`<div class="cad-mass__block"><h4></h4><dl></dl></div>`);
+    wrap.querySelector("h4").textContent = title;
+    const dl = wrap.querySelector("dl");
+    rows.forEach(([k, v]) => { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); });
+    void bbox;
+    return wrap;
+  }
+
+  /** Recalcula el peso, el volumen y el centro de gravedad de lo que se ve (y de la pieza elegida) y, si se pidió, marca el centro de gravedad en el 3D. */
+  function refreshMass() {
+    if (!model) return;
+    const meshes = shownMeshes();
+    const total = cadMassOf(model, meshes);
+    massList.replaceChildren();
+    massList.appendChild(massBlock("Lo que se ve", total));
+    if (assembly && assembly.selected) {
+      const sel = new Set(assembly.selected.all.filter((m) => meshes.has(m)));
+      if (sel.size) massList.appendChild(massBlock(`Pieza elegida: ${assembly.selected.name}`, cadMassOf(model, sel)));
+    }
+    const unbuilt = assembly ? assembly.tree.root.all.length - builtCadMeshes(model).size : 0;
+    const bits = [`${nf(total.used)} de ${nf(meshes.size)} piezas con volumen fiable`];
+    if (total.unreliable.length) bits.push(`${nf(total.unreliable.length)} sin volumen fiable (superficies o mallas abiertas): no suman`);
+    if (unbuilt > 0) bits.push(`faltan ${nf(unbuilt)} piezas pequeñas sin cargar (vista simplificada): el peso real es algo mayor`);
+    if (model.hidden.size) bits.push("las piezas ocultas no cuentan");
+    if (!density()) bits.push("escribe una densidad válida");
+    massScope.textContent = bits.join(" · ") + ".";
+    updateCog(total.center);
+  }
+  function updateCog(center) {
+    if (cogMarker) { scene.remove(cogMarker); disposeObject3D(cogMarker); cogMarker = null; }
+    if (cogOverlay) { removeOverlay(cogOverlay); cogOverlay = null; }
+    if (!massCog.checked || !center || model.exploded) { requestRender(); return; }
+    const { THREE } = engine;
+    const r = Math.max(model.bounds.radius * 0.02, 1e-3);
+    const m = new THREE.MeshBasicMaterial({ color: 0xc92a2a, depthTest: false });
+    cogMarker = new THREE.Group();
+    cogMarker.add(new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), m));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 2, r * 0.25, 8, 28), m);
+    cogMarker.add(ring);
+    cogMarker.position.set(center[0], center[1], center[2]);
+    cogMarker.renderOrder = 11; cogMarker.children.forEach((c) => { c.renderOrder = 11; });
+    scene.add(cogMarker);
+    cogOverlay = addOverlay("cad-viewer-marker cad-viewer-marker--center", "CdG", center);
+    requestRender();
+  }
+
+  // --- v102 · Lista de piezas (despiece) -----------------------------------------------------------------------------------------------
+  const bomBox = q("bom-box"), bomBody = q("bom-body"), bomSummary = q("bom-summary"), bomVisible = q("bom-visible");
+  function currentBomRows() {
+    const all = new Set(assembly.tree.root.all.filter((m) => builtCadMeshes(model).has(m)));
+    const mass = cadMassOf(model, all);
+    const info = (node) => {
+      const ms = node.meshes.filter((m) => mass.perMesh.has(m));
+      if (!ms.length) return null;
+      let size, volume = 0, reliable = true;
+      if (ms.length === 1) size = mass.perMesh.get(ms[0]).size;
+      else { const bb = cadMeshesBounds(model, new Set(ms)); size = bb ? bb.size : [0, 0, 0]; }
+      ms.forEach((m) => { const p = mass.perMesh.get(m); volume += p.volume; reliable = reliable && p.reliable; });
+      return { size, volume, reliable };
+    };
+    return buildBomRows(assembly.tree, info, { onlyVisible: bomVisible.checked, isHidden: (m) => model.hidden.has(m), density: density() });
+  }
+  function renderBom() {
+    if (!assembly || !model) return;
+    const rows = currentBomRows();
+    bomBody.replaceChildren();
+    rows.forEach((r) => {
+      const tr = document.createElement("tr");
+      const cells = [r.n, r.name, r.qty, fmtNum(r.dims[0], 1), fmtNum(r.dims[1], 1), fmtNum(r.dims[2], 1), r.volumeCm3 === null ? "—" : fmtNum(r.volumeCm3, 2), r.unitKg === null ? "—" : fmtNum(r.unitKg, 3), r.totalKg === null ? "—" : fmtNum(r.totalKg, 3)];
+      cells.forEach((c, i) => { const td = document.createElement("td"); td.textContent = String(c); if (i !== 1) td.className = "is-num"; tr.appendChild(td); });
+      bomBody.appendChild(tr);
+    });
+    const t = bomTotals(rows);
+    const unbuilt = assembly.tree.root.all.length - builtCadMeshes(model).size;
+    bomSummary.textContent = `${nf(t.lines)} líneas · ${nf(t.pieces)} piezas${t.kg ? ` · ${fmtNum(t.kg, 2)} kg${t.incomplete ? " (sin contar las piezas sin volumen fiable)" : ""}` : ""}${unbuilt > 0 ? ` · faltan ${nf(unbuilt)} piezas sin cargar (vista simplificada)` : ""}`;
+    return rows;
+  }
+  function openBom() { if (!assembly || !model) return; syncMaterialUi(); bomBox.hidden = false; renderBom(); }
+
+  // --- v102 · Captura de imagen --------------------------------------------------------------------------------------------------------
+  const capMenu = q("capture-menu"), capMsg = q("cap-msg");
+  const createCaptureCanvas = deps.createCanvas || (() => document.createElement("canvas"));
+  /** La imagen de lo que se ve (3D + cotas, marcadores y notas) con un pie con el nombre de la pieza y la fecha. */
+  async function captureBlob() {
+    if (!renderer || !model) throw new Error("No hay nada que capturar todavía.");
+    renderFrame(); // dibujo fresco: la copia al canvas 2D tiene que hacerse en este mismo instante
+    const rect = stage.getBoundingClientRect();
+    const ratio = renderer.domElement.width / Math.max(1, stage.clientWidth || rect.width || 1);
+    const labels = overlays.filter((o) => o.el.style.display !== "none").map((o) => {
+      const b = o.el.getBoundingClientRect();
+      const lines = o.el.children.length ? [...o.el.children].map((c) => c.textContent) : [o.el.textContent];
+      return { x: b.left - rect.left + b.width / 2, y: b.top - rect.top + b.height / 2, lines, kind: o.el.classList.contains("cad-viewer-pin") ? "pin" : "label" };
+    });
+    const stamp = new Date();
+    const caption = `${sourceName} · ${stamp.toLocaleDateString("es-ES")} ${stamp.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`;
+    const canvas = composeCapture(renderer.domElement, { labels, ratio, caption, createCanvas: createCaptureCanvas });
+    return { blob: await canvasToBlob(canvas), name: captureFileName(sourceName, stamp) };
+  }
+  const capSay = (t, bad = false) => { capMsg.textContent = t; capMsg.classList.toggle("is-error", bad); };
+  async function runCapture(kind) {
+    capSay("Creando la imagen…");
+    try {
+      const { blob, name } = await captureBlob();
+      if (kind === "copy") { await copyImageToClipboard(blob); capSay("Imagen copiada: pégala (Ctrl+V) en un comentario, un correo o un documento."); }
+      else if (kind === "download") { downloadBlob(blob, name); capSay(`Descargada como ${name}.`); }
+      else if (kind === "attach" && onAttachImage) { onAttachImage(new File([blob], name, { type: "image/png" })); capSay("Adjuntada a la tarea."); }
+    } catch (e) { capSay((e && e.message) || "No se pudo crear la imagen.", true); }
+  }
+  function toggleCapture(force) {
+    const open = force === undefined ? capMenu.hidden : force;
+    capMenu.hidden = !open;
+    q("capture").setAttribute("aria-pressed", String(open));
+    if (open) capSay("");
+  }
+
+  // --- v102 · Buscar una pieza dentro del 3D y atajos de teclado ------------------------------------------------------------------------
+  const finderBox = q("finder"), finderInput = q("finder-input"), finderList = q("finder-list");
+  let finderHits = [], finderIdx = 0;
+  function openFinder() {
+    if (!assembly) { setHint("Buscar una pieza solo sirve en un ensamblaje (esta pieza no tiene varias)."); return; }
+    finderBox.hidden = false;
+    finderInput.value = "";
+    renderFinder();
+    finderInput.focus();
+  }
+  function closeFinder() { finderBox.hidden = true; finderList.replaceChildren(); }
+  function renderFinder() {
+    finderHits = findAssemblyNodes(assembly.tree, finderInput.value, 10);
+    finderIdx = Math.min(finderIdx, Math.max(0, finderHits.length - 1));
+    finderList.replaceChildren();
+    finderHits.forEach((n, i) => {
+      const li = el(`<li role="option" class="cad-finder__item"><span class="cad-finder__name"></span><span class="cad-finder__kind"></span></li>`);
+      li.querySelector(".cad-finder__name").textContent = n.name;
+      li.querySelector(".cad-finder__kind").textContent = n.kind === "part" ? "pieza" : n.kind === "group" ? "grupo" : "conjunto";
+      li.classList.toggle("is-active", i === finderIdx);
+      li.setAttribute("aria-selected", String(i === finderIdx));
+      li.addEventListener("mousedown", (e) => { e.preventDefault(); chooseFinder(i); });
+      finderList.appendChild(li);
+    });
+    if (finderInput.value.trim() && !finderHits.length) finderList.appendChild(el(`<li class="cad-finder__empty">Ninguna pieza coincide.</li>`));
+  }
+  /** Elige la pieza, la resalta y acerca la cámara a ella (en perspectiva u ortográfica). */
+  function chooseFinder(i) {
+    const node = finderHits[i];
+    if (!node) return;
+    closeFinder();
+    if (node.all.every((m) => model.hidden.has(m))) commitState(hideToggled(node, curState(), builtCadMeshes(model))); // estaba oculta: se muestra
+    selectNode(node);
+    frameMeshes(new Set(node.all));
+  }
+  function frameMeshes(meshSet) {
+    const bb = cadMeshesBounds(model, meshSet);
+    if (!bb) return;
+    const { THREE } = engine;
+    const c = new THREE.Vector3(...bb.min.map((v, i) => (v + bb.max[i]) / 2));
+    const radius = Math.max(Math.hypot(...bb.size) / 2, 1e-3);
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    controls.target.copy(c);
+    if (camera.isOrthographicCamera) {
+      camera.zoom = Math.min(1e4, Math.max(1e-3, ((camera.top - camera.bottom) / 2 / (radius * 1.25)) * 1));
+      camera.position.copy(c).addScaledVector(dir, Math.max(radius * 4, camera.near * 2));
+    } else camera.position.copy(c).addScaledVector(dir, computeFitDistance(radius, camera.fov, camera.aspect));
+    camera.updateProjectionMatrix();
+    controls.update();
+    requestRender();
+  }
+  finderInput.addEventListener("input", () => { finderIdx = 0; renderFinder(); });
+  finderInput.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { finderIdx = Math.min(finderHits.length - 1, finderIdx + 1); renderFinder(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { finderIdx = Math.max(0, finderIdx - 1); renderFinder(); e.preventDefault(); }
+    else if (e.key === "Enter") { chooseFinder(finderIdx); e.preventDefault(); }
+    else if (e.key === "Escape") { closeFinder(); e.stopPropagation(); e.preventDefault(); }
+  });
+  finderInput.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== finderInput) closeFinder(); }, 120));
+
+  const helpBox = q("help-box");
+  function buildHelp() {
+    const groups = new Map();
+    SHORTCUTS.forEach((s) => { if (!groups.has(s.group)) groups.set(s.group, []); groups.get(s.group).push(s); });
+    q("help-body").replaceChildren(...[...groups].map(([g, list]) => {
+      const sec = el(`<section><h4></h4><dl></dl></section>`);
+      sec.querySelector("h4").textContent = g;
+      const dl = sec.querySelector("dl");
+      list.forEach((s) => { const dt = document.createElement("dt"); const kbd = document.createElement("kbd"); kbd.textContent = s.keys; dt.appendChild(kbd); const dd = document.createElement("dd"); dd.textContent = s.label; dl.append(dt, dd); });
+      return sec;
+    }));
+  }
+  buildHelp();
+  const toggleHelp = (force) => { helpBox.hidden = force === undefined ? !helpBox.hidden : !force; };
+
+  /** Ejecuta la acción de un atajo (o de un botón equivalente). */
+  function runAction(action) {
+    if (!model) return;
+    const clickIf = (name) => { const b = q(name); if (b && !b.hidden) click_(b); };
+    if (action.startsWith("view:")) { applyView(action.slice(5)); return; }
+    switch (action) {
+      case "fit": applyView("fit"); break;
+      case "projection": q("projection").click(); break;
+      case "edges": case "wireframe": { const t = toolbar.querySelector(`[data-toggle="${action}"]`); if (t) t.click(); break; }
+      case "section": q("section-toggle").click(); break;
+      case "capture": toggleCapture(); break;
+      case "find": openFinder(); break;
+      case "hide-selected": q("sel-hide").click(); break;
+      case "ghost-selected": q("sel-ghost").click(); break;
+      case "solo-selected": q("sel-solo").click(); break;
+      case "show-all": showAllHidden(); break;
+      case "undo": undoState(); break;
+      case "measure": { const b = toolbar.querySelector('[data-mode="point-to-point"]'); if (b) b.click(); break; }
+      case "note": { const b = toolbar.querySelector('[data-mode="note"]'); if (b) b.click(); break; }
+      case "bom": clickIf("bom"); break;
+      case "help": toggleHelp(); break;
+      default: break;
+    }
+  }
+  const click_ = (b) => b.click();
+
+  // --- v102 · Oclusión ambiental opcional ----------------------------------------------------------------------------------------------
+  let aoPass = null, aoBroken = false;
+  const aoSlider = q("ao-intensity"), aoLabel = q("ao-label");
+  aoSlider.value = String(Math.round(aoIntensityStored * 100));
+  /** Esconde (o devuelve) lo que no debe escribir profundidad en el pase de AO: tapas, plano de corte, resaltados, marcadores y las líneas. */
+  const aoHidden = [];
+  function hideForDepth(on) {
+    if (on) {
+      scene.children.forEach((c) => { if (c !== modelGroupRef() && c.visible && !c.isCamera && !c.isLight) { aoHidden.push(c); c.visible = false; } });
+      model.parts.forEach((p) => { [p.edges, p.capBack, p.capFront].forEach((o) => { if (o && o.visible) { aoHidden.push(o); o.visible = false; } }); });
+    } else { aoHidden.splice(0).forEach((o) => { o.visible = true; }); }
+  }
+  const modelGroupRef = () => (model ? model.group : null);
+  function updateAo() {
+    if (!renderer) return;
+    aoLabel.hidden = !toggles.ao;
+    try { localStorage.setItem("chusy_cad_viewer_ao", toggles.ao ? "1" : "0"); } catch { /* sin almacenamiento */ }
+    if (toggles.ao && !aoPass && !aoBroken) {
+      aoPass = createAoPass(engine.THREE);
+      aoPass.setSize(renderer.domElement.width, renderer.domElement.height);
+      // si el navegador no compilara el shader, se apaga el sombreado y se sigue con el dibujo normal
+      if (renderer.debug) renderer.debug.onShaderError = (gl, program, vs, fs) => { void gl; void program; void vs; void fs; aoBroken = true; toggles.ao = false; applyToggles(); setHint("El sombreado (AO) no funciona en este navegador: se ha desactivado."); };
+    }
+    requestRender();
+  }
+  /** Un dibujo: normal, o con oclusión ambiental si está activada. */
+  function renderFrame() {
+    if (toggles.ao && aoPass && model) {
+      const size = renderer.getDrawingBufferSize ? renderer.getDrawingBufferSize(new engine.THREE.Vector2()) : { x: renderer.domElement.width, y: renderer.domElement.height };
+      if (aoPass.target.width !== size.x || aoPass.target.height !== size.y) aoPass.setSize(size.x, size.y);
+      aoPass.render(renderer, scene, camera, { radiusMm: model.bounds.radius * 0.06, intensity: Number(aoSlider.value) / 100, hideForDepth });
+    } else renderer.render(scene, camera);
+  }
+
   // --- v101 · Cubo de vistas ---------------------------------------------------------------------------------------------------------
   const cubeScene = q("cube-scene");
   function buildCube() {
@@ -1417,6 +1932,7 @@ export function openCadViewerModal(options = {}) {
     });
     root.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== name; });
     panel.classList.toggle("cad-viewer-panel--parts", name === "parts");
+    if (name === "mass" && model) refreshMass();
   }
 
   // --- v98 · Sección: un plano de corte para ver por dentro ---------------------------------------------------------------------------
@@ -1637,8 +2153,11 @@ export function openCadViewerModal(options = {}) {
     if (assembly && assembly.selected && assembly.selected.all.every((m) => model.hidden.has(m))) assembly.selected = null; // la elegida se ocultó: ya no hay selección
     refreshSelection();
     renderPartsTree();
+    refreshMassIfOpen();
+    if (!bomBox.hidden) renderBom();
     requestRender();
   }
+  const refreshMassIfOpen = () => { const pane = root.querySelector('[data-pane="mass"]'); if ((pane && !pane.hidden) || massCog.checked) refreshMass(); };
 
   function undoState() {
     if (!model || !assembly || !assembly.undo.length) return;
@@ -1707,7 +2226,7 @@ export function openCadViewerModal(options = {}) {
     if (assembly && assembly.highlight) { scene.remove(assembly.highlight); disposeObject3D(assembly.highlight); assembly.highlight = null; }
     const node = assembly && assembly.selected;
     selectionBox.hidden = !node;
-    if (!node || !model) return;
+    if (!node || !model) { refreshMassIfOpen(); return; }
     const shownMeshes = new Set(node.all.filter((m) => !model.hidden.has(m)));
     assembly.highlight = createCadPartHighlight(engine.THREE, model, shownMeshes, COLOR_SELECTED);
     if (assembly.highlight) scene.add(assembly.highlight);
@@ -1716,6 +2235,7 @@ export function openCadViewerModal(options = {}) {
     q("selection-dims").textContent = bb ? `${formatMm(bb.size[0])} × ${formatMm(bb.size[1])} × ${formatMm(bb.size[2])}` : "";
     const g = nodeGhost(node, model.ghost, builtCadMeshes(model));
     q("sel-ghost").textContent = g === "all" ? "Opaca" : "Transparente";
+    refreshMassIfOpen();
   }
 
   const refreshSelectionHighlight = () => { if (assembly && assembly.selected) refreshSelection(); };
@@ -1739,6 +2259,8 @@ export function openCadViewerModal(options = {}) {
     setCadExplode(model, computeExplodeOffsets(groups, cadSourceCenters(model), model.bounds.center, f));
     invalidateGeometryCaches();
     refreshSelectionHighlight();
+    if (notesData.length) renderNotes(); // los marcadores se esconden con el modelo explosionado
+    updateCog && refreshMassIfOpen();
     requestRender();
   }
 
@@ -1825,6 +2347,11 @@ export function openCadViewerModal(options = {}) {
     stage.removeEventListener("pointerdown", onSectionDown, true);
     onSectionUp();
     hideTip();
+    stopNotes();
+    if (aoPass) { aoPass.dispose(); aoPass = null; }
+    bomBox.hidden = true; capMenu.hidden = true; helpBox.hidden = true; closeFinder();
+    if (cogMarker) { disposeObject3D(cogMarker); cogMarker = null; }
+    cogOverlay = null; massCog.checked = false;
     disconnectMouse(false); // (sigue autorizado: se reconecta solo al abrir otro modelo)
     activePointers.clear(); gestureMulti = false; lastTap = null;
     selectionBox.hidden = true;
@@ -1871,6 +2398,10 @@ export function openCadViewerModal(options = {}) {
     if (uploadBtn) uploadBtn.hidden = !(localStepFile && model && !localStepUploaded);
   }
 
+  /** Cerrar la página A PROPÓSITO no es un cierre por memoria: se quita la marca (si la pestaña MUERE no llega a ejecutarse). */
+  function onPageHide() { if (readingStore) clearReading(readingStore); }
+  window.addEventListener("pagehide", onPageHide);
+
   function close() {
     if (closed) return;
     closed = true;
@@ -1878,16 +2409,36 @@ export function openCadViewerModal(options = {}) {
     if (conversionJob) { conversionJob.cancel(); conversionJob = null; }
     document.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("resize", resize);
+    window.removeEventListener("pagehide", onPageHide);
+    finishReading(); // cerrar el visor a propósito (aunque se esté leyendo) tampoco cuenta como cierre por memoria
     disposeScene();
     root.remove();
     if (active && active.root === root) active = null;
   }
 
   function onKeyDown(ev) {
-    if (ev.key !== "Escape") return;
+    if (ev.key !== "Escape") {
+      // v102 · atajos de teclado (no actúan mientras se escribe en un campo)
+      if (!model || isTypingTarget(ev.target) || ev.defaultPrevented) return;
+      const action = actionForKey(ev);
+      if (!action || action === "escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      runAction(action);
+      return;
+    }
     ev.stopPropagation();
     ev.preventDefault();
+    // Esc va quitando lo último que se abrió: ayuda, lista, captura, buscador, modo de herramienta, selección… y solo si no queda nada, cierra el visor
+    if (!noteEditor.hidden) { closeEditor(); return; }
+    if (!noteCard.hidden) { closeNote(); return; }
+    if (!helpBox.hidden) { toggleHelp(false); return; }
+    if (!bomBox.hidden) { bomBox.hidden = true; return; }
+    if (!capMenu.hidden) { toggleCapture(false); return; }
+    if (!finderBox.hidden) { closeFinder(); return; }
     if (pending) { cancelPending(); refreshHint(); return; }
+    if (mode !== "none") { setMode(mode); return; }
+    if (assembly && assembly.selected) { selectNode(null); return; }
     close();
   }
 
@@ -1905,6 +2456,49 @@ export function openCadViewerModal(options = {}) {
   mouseBtn.addEventListener("click", () => { if (mouse3d) disconnectMouse(); else connectMouse(true); });
   mouseCfgBtn.addEventListener("click", () => { mousePanel.hidden = !mousePanel.hidden; });
   (() => { const inv = readInvert(); mousePanel.querySelectorAll("[data-invert]").forEach((c) => { c.checked = !!inv[c.dataset.invert]; c.addEventListener("change", () => { const v = readInvert(); v[c.dataset.invert] = c.checked; writeInvert(v); }); }); })();
+  notesResolved.addEventListener("change", renderNotes);
+  q("note-cancel").addEventListener("click", () => { closeEditor(); if (mode === "note") setMode("note"); });
+  q("note-save").addEventListener("click", saveNote);
+  noteText.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveNote(); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeEditor(); } });
+  q("note-card-close").addEventListener("click", closeNote);
+  q("note-go").addEventListener("click", () => { const n = notesData.find((x) => x.id === noteOpenId); if (n && Array.isArray(n.point)) goToPoint(n.point); });
+  q("note-resolve").addEventListener("click", async () => {
+    const n = notesData.find((x) => x.id === noteOpenId);
+    if (!n || !notesStore) return;
+    try { await notesStore.setResolved(n.id, !n.resolved, notesStore.currentUser ? notesStore.currentUser() || {} : {}); } catch (e) { showToast("No se pudo cambiar la nota.", "error"); }
+  });
+  q("note-delete").addEventListener("click", async () => {
+    const n = notesData.find((x) => x.id === noteOpenId);
+    if (!n || !notesStore || !confirm("¿Borrar esta nota?")) return;
+    try { await notesStore.remove(n.id); closeNote(); } catch (e) { showToast("No se pudo borrar la nota.", "error"); }
+  });
+  aoSlider.addEventListener("input", () => { try { localStorage.setItem("chusy_cad_viewer_ao_intensity", String(Number(aoSlider.value) / 100)); } catch { /* sin almacenamiento */ } requestRender(); });
+  syncMaterialUi();
+  massSelect.addEventListener("change", () => setMaterial({ id: massSelect.value }));
+  q("bom-material").addEventListener("change", () => setMaterial({ id: q("bom-material").value }));
+  massDensity.addEventListener("input", () => { const v = Number(massDensity.value); if (Number.isFinite(v) && v > 0) setMaterial({ custom: v }); });
+  massCog.addEventListener("change", () => refreshMass());
+  q("capture").addEventListener("click", () => toggleCapture());
+  q("cap-copy").addEventListener("click", () => runCapture("copy"));
+  q("cap-download").addEventListener("click", () => runCapture("download"));
+  q("cap-attach").hidden = !onAttachImage;
+  q("cap-attach").addEventListener("click", () => runCapture("attach"));
+  q("find").addEventListener("click", openFinder);
+  q("help").addEventListener("click", () => toggleHelp());
+  q("help-close").addEventListener("click", () => toggleHelp(false));
+  q("bom").addEventListener("click", openBom);
+  q("bom-close").addEventListener("click", () => { bomBox.hidden = true; });
+  bomVisible.addEventListener("change", renderBom);
+  q("bom-copy").addEventListener("click", async () => {
+    const rows = currentBomRows();
+    const text = bomToText(rows, { sep: "\t", withWeight: !!density() });
+    try { await navigator.clipboard.writeText(text); showToast("Lista copiada: pégala en Excel."); } catch (e) { showToast("No se pudo copiar: usa «Descargar CSV».", "error"); }
+  });
+  q("bom-csv").addEventListener("click", () => {
+    const rows = currentBomRows();
+    const blob = new Blob(["\ufeff", bomToText(rows, { sep: ";", withWeight: !!density() })], { type: "text/csv;charset=utf-8" });
+    downloadBlob(blob, `${sourceName.replace(/\.[^.]+$/, "")}-lista-de-piezas.csv`);
+  });
   q("projection").addEventListener("click", () => { if (camera) { const kind = camera.isOrthographicCamera ? "persp" : "ortho"; writeProjection(kind); setProjection(kind); } });
   q("section-close").addEventListener("click", () => setSection({ on: false }));
   sectionBox.querySelectorAll("[data-axis]").forEach((b) => b.addEventListener("click", () => setSection({ axis: b.dataset.axis, vector: null, t: 0.5 })));
@@ -1975,6 +2569,7 @@ export function openCadViewerModal(options = {}) {
     if (file) {
       if (!isDirect3dCadFile(file.name)) { showError("Solo se pueden abrir archivos .step o .stp."); return; }
       localStepFile = null;
+      notesKey = null; // un STEP local no está en Drive: sin notas
       return loadBuffer(() => file.arrayBuffer(), file.name, file.size, { lastModified: file.lastModified });
     }
     if (!attachment) { showError("No hay ningún archivo que abrir."); return; }

@@ -550,12 +550,12 @@ if (THREE && occt) {
 {
   const idx = read("index.html");
   const linkVersions = [...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((x) => Number(x[1]));
-  eq("index.html: los 15 <link> con el mismo ?v=101", [new Set(linkVersions).size, linkVersions.length, linkVersions[0]], [1, 15, 101]);
-  eq("package.json y package-lock.json: 101.0.0", [JSON.parse(read("package.json")).version, JSON.parse(read("package-lock.json")).version], ["101.0.0", "101.0.0"]);
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 101; la entrega actual la fija el último test de versión)", [new Set(linkVersions).size, linkVersions.length, linkVersions[0] >= 101], [1, 15, true]);
+  check("package.json y package-lock.json: versión ≥ 101 y la misma", parseInt(JSON.parse(read("package.json")).version, 10) >= 101 && JSON.parse(read("package.json")).version === JSON.parse(read("package-lock.json")).version);
   const { RELEASES } = await import("../js/whats-new.js");
   const r = RELEASES.find((x) => x.id === 101);
   const text = JSON.stringify(r || {}).toLowerCase();
-  check("Novedades: la 101 es la más reciente y habla de transparencia, explosionado, sección, ortográfica, cubo, ratón 3D y táctil", !!r && RELEASES[0] === r && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && ["transparent", "explosion", "sección", "ortográfica", "cubo", "3d", "táctil"].every((w) => text.includes(w)) && r.items.every((t) => t.length > 20), text.length);
+  check("Novedades: la 101 existe y habla de transparencia, explosionado, sección, ortográfica, cubo, ratón 3D y táctil", !!r && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && ["transparent", "explosion", "sección", "ortográfica", "cubo", "3d", "táctil"].every((w) => text.includes(w)) && r.items.every((t) => t.length > 20), text.length);
   const readme = read("README.md");
   check("README: sección 3.34, historial v100 → v101 y los módulos nuevos", /### 3\.34 [^\n]*\(v101\)/.test(readme) && /v100 → v101 \(Chusy-101\.zip\)/.test(readme) && ["cad-explode.js", "cad-spacemouse.js", "cad-cube.js", "setCadMeshStates", "setCadSectionCaps", "setCadExplode"].every((w) => readme.includes(w)));
   check("sin firestore.rules nuevas: la v101 no las toca", !/v101/.test(read("firestore.rules")));

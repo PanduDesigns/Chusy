@@ -354,6 +354,7 @@ export function createFileAttachments({
       attachmentsPool: own.concat(extra),
       storage,
       onUploadStep: (f) => addFiles([f]),
+      onAttachImage: (f) => addFiles([f]), // v102: la captura del visor se puede adjuntar a la tarea
     });
   }
 
