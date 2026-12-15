@@ -13,9 +13,10 @@
 import { CAD_OCCT_PROVIDERS, parseStepBuffer, loadCadEngine } from "./cad-engine.js";
 
 /** El resultado del Worker (arrays tipados por malla) con la forma de occt-import-js. */
-export function workerMeshesToOcctResult(meshes, root = null) {
+export function workerMeshesToOcctResult(meshes, root = null, info = null) {
   return {
     success: true,
+    info: info && typeof info === "object" ? info : null, // v103: nombres, descripciones y estructura que viajan en el STEP (cad-step-info.js)
     root: root && typeof root === "object" ? root : null, // v98: el árbol del ensamblaje (cad-assembly.js)
     meshes: (meshes || []).map((m) => ({
       name: m.name || "",

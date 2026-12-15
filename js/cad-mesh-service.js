@@ -110,7 +110,7 @@ export function createMeshService({
     let summary = null;
     try {
       summary = await runMeshSweep({
-        storage, bake: lockedBake, failedStore, signal: controller.signal, uid: getUid(), now, sleep, retryFailed,
+        storage, bake: lockedBake, failedStore, signal: controller.signal, uid: getUid(), now, sleep, retryFailed, wantInfo: true,
         onProgress: (p) => {
           Object.assign(sweepInfo, { text: p.text || sweepInfo.text, index: p.index ?? sweepInfo.index, total: p.total ?? sweepInfo.total, name: p.name ?? sweepInfo.name, loaded: p.loaded ?? 0, bytes: p.bytes ?? 0 });
           emit();

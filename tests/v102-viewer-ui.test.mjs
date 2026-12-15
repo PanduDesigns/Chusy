@@ -135,16 +135,17 @@ if (THREE && occt) {
   h = await open({ file: fileOf("ensamblaje"), onAttachImage: (f2) => attached.push(f2), deps: dep({ createCanvas: fakeCanvas }) });
   check("en un ensamblaje aparecen «🔎 Buscar pieza» y «📋 Lista de piezas» (y «📷 Captura» y «⌨» siempre)", ui("find").hidden === false && ui("bom").hidden === false && ui("capture").hidden === false && ui("help").hidden === false);
   click(ui("bom")); await tick(20);
+  ui("bom-mode").value = "flat"; ui("bom-mode").dispatchEvent(new window.Event("change", { bubbles: true })); await tick(10); // v103: la lista abre por niveles; estas comprobaciones son de la lista plana de la v102
   const bomRows = () => $$("tr", ui("bom-body"));
-  check("«Lista de piezas»: una línea por pieza distinta (62), con cantidad, caja ordenada y peso (acero), y un resumen con los kg", ui("bom-box").hidden === false && bomRows().length === 62 && $$("td", bomRows()[0]).length === 9 && /62 líneas · 62 piezas · [\d.,]+ kg/.test(ui("bom-summary").textContent), ui("bom-summary").textContent);
-  const firstDims = $$("td", bomRows()[0]).slice(3, 6).map((c) => Number(c.textContent.replace(",", ".")));
+  check("«Lista de piezas»: una línea por pieza distinta (62), con cantidad, caja ordenada y peso (acero), y un resumen con los kg", ui("bom-box").hidden === false && bomRows().length === 62 && $$("td", bomRows()[0]).length === 10 && /62 líneas · 62 piezas · [\d.,]+ kg/.test(ui("bom-summary").textContent), ui("bom-summary").textContent);
+  const firstDims = $$("td", bomRows()[0]).slice(4, 7).map((c) => Number(c.textContent.replace(",", ".")));
   check("…las medidas salen ordenadas de mayor a menor", firstDims[0] >= firstDims[1] && firstDims[1] >= firstDims[2]);
   click(ui("bom-copy")); await tick(10);
-  check("«Copiar» deja la tabla en el portapapeles con tabuladores (para pegarla en Excel)", copied.length === 1 && copied[0].startsWith("Nº\tPieza\tCantidad") && copied[0].split("\r\n").length === 63, copied[0] && copied[0].slice(0, 60));
+  check("«Copiar» deja la tabla en el portapapeles con tabuladores (para pegarla en Excel)", copied.length === 1 && copied[0].startsWith("Nº\tPieza\tDescripción\tCantidad") && copied[0].split("\r\n").length === 63, copied[0] && copied[0].slice(0, 60));
   click(ui("bom-csv")); await tick(10);
   const csvBytes = new Uint8Array(await blobs[blobs.length - 1].arrayBuffer());
   const csv = new TextDecoder("utf-8", { ignoreBOM: true }).decode(csvBytes);
-  check("«Descargar CSV»: UTF-8 con BOM, separador «;» y nombre de archivo de la lista", csvBytes[0] === 0xef && csvBytes[1] === 0xbb && csvBytes[2] === 0xbf && csv.split("\r\n")[0].includes("Nº;Pieza;Cantidad") && /lista-de-piezas\.csv$/.test(clicked[clicked.length - 1]), clicked);
+  check("«Descargar CSV»: UTF-8 con BOM, separador «;» y nombre de archivo de la lista", csvBytes[0] === 0xef && csvBytes[1] === 0xbb && csvBytes[2] === 0xbf && csv.split("\r\n")[0].includes("Nº;Pieza;Descripción;Cantidad") && /lista-de-materiales\.csv$/.test(clicked[clicked.length - 1]), clicked);
   ui("bom-material").value = "aluminium"; ui("bom-material").dispatchEvent(new window.Event("change", { bubbles: true })); await tick(10);
   check("cambiar el material en la lista recalcula el peso (y el de la pestaña Masa)", ui("mass-material").value === "aluminium" && /kg/.test(ui("bom-summary").textContent));
   ui("bom-material").value = "steel"; ui("bom-material").dispatchEvent(new window.Event("change", { bubbles: true }));

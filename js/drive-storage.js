@@ -818,7 +818,7 @@ export function createDriveStorage({
       signal,
       onProgress,
       folderPath: MESH_FOLDER_PATH,
-      appProps: { src: String(srcId), srcSize: String(Number(srcSize) || 0), mv: String(MESH_FILE_VERSION) },
+      appProps: { src: String(srcId), srcSize: String(Number(srcSize) || 0), mv: String(MESH_FILE_VERSION), inf: "1" }, // inf (v104): ya se intentó leer las descripciones y subconjuntos del STEP
     });
   }
 

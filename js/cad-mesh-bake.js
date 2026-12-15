@@ -13,6 +13,7 @@
 import { parseStepAsync, occtResultToWorkerMeshes } from "./cad-parse.js";
 import { tessellationFor, tessellationParams, CAD_MAX_FILE_BYTES } from "./cad-engine.js";
 import { packMeshFile } from "./cad-mesh-file.js";
+import { scanStepInfo } from "./cad-step-info.js";
 
 /** Teselado de la malla precalculada de un STEP de `bytes` bytes. */
 export const bakeTessFor = (bytes) => tessellationFor(bytes, { constrained: true });
@@ -29,11 +30,15 @@ export async function bakeStepBuffer(buffer, { name = "", size = 0, id = "", onS
   const tess = bakeTessFor(length);
   const { result } = await parseStepAsync(buffer, { params: tessellationParams(tess), onStatus, signal, deps: deps.parse || {} });
   const meshes = occtResultToWorkerMeshes(result);
+  // v104: descripciones y subconjuntos del STEP (la tablet no lee el STEP, así que viajan dentro de la malla). Si no se pueden leer, la malla sale igual.
+  if (onStatus) { try { onStatus("Leyendo nombres y descripciones…"); } catch (e) { /* un fallo al pintar no para el cálculo */ } }
+  let info = null;
+  try { info = await scanStepInfo(buffer, { signal }); } catch (e) { if (e && e.name === "AbortError") throw e; }
   let triangles = 0;
   for (const m of meshes) triangles += Math.floor(m.index.length / 3);
   const bytes = await packMeshFile(
-    { meshes, root: result && result.root ? result.root : null, tess, srcName: name, srcSize: Number(size) || length, srcId: id },
+    { meshes, root: result && result.root ? result.root : null, info, tess, srcName: name, srcSize: Number(size) || length, srcId: id },
     "compress" in deps ? { compress: deps.compress } : undefined,
   );
-  return { bytes, tess, meshes: meshes.length, triangles };
+  return { bytes, tess, meshes: meshes.length, triangles, hasInfo: !!info };
 }

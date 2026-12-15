@@ -24,10 +24,11 @@ export const SHORTCUTS = Object.freeze([
   { keys: "Mayús+H", key: "H", action: "show-all", label: "Mostrar todo", group: "Piezas" },
   { keys: "G", key: "g", action: "ghost-selected", label: "Pieza elegida transparente / opaca", group: "Piezas" },
   { keys: "I", key: "i", action: "solo-selected", label: "Ver solo la pieza elegida", group: "Piezas" },
+  { keys: "U", key: "u", action: "up-selected", label: "Elegir el subconjunto al que pertenece la pieza elegida", group: "Piezas" },
   { keys: "Ctrl+Z", key: "z", ctrl: true, action: "undo", label: "Deshacer (ocultar / transparentar)", group: "Piezas" },
   { keys: "M", key: "m", action: "measure", label: "Medir punto a punto", group: "Herramientas" },
   { keys: "N", key: "n", action: "note", label: "Añadir una nota en el 3D", group: "Herramientas" },
-  { keys: "L", key: "l", action: "bom", label: "Lista de piezas (despiece)", group: "Herramientas" },
+  { keys: "L", key: "l", action: "bom", label: "Lista de materiales (despiece por niveles)", group: "Herramientas" },
   { keys: "?", key: "?", action: "help", label: "Esta ayuda", group: "Herramientas" },
   { keys: "Esc", key: "Escape", action: "escape", label: "Quitar la selección / salir del modo / cerrar", group: "Herramientas" },
 ]);

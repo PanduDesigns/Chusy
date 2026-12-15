@@ -146,7 +146,7 @@ if (THREE && occt) {
   // caché: guarda y devuelve el árbol; formato 2
   const meta = new Map(), data = new Map();
   const store = { getMeta: async (k) => meta.get(k) || null, getData: async (k) => data.get(k) || null, put: async (m, d) => { meta.set(m.key, m); data.set(m.key, d); }, touch: async () => {}, remove: async (k) => { meta.delete(k); data.delete(k); }, listMeta: async () => [...meta.values()], clear: async () => {} };
-  eq("la caché es de formato 2 (guarda también el árbol)", cache.CAD_CACHE_FORMAT, 2);
+  eq("la caché es de formato 3 (guarda también el árbol y, desde la v103, la `info` del STEP)", cache.CAD_CACHE_FORMAT, 3);
   await cache.writeCadCache("k", wm, store);
   const back = await cache.readCadCache("k", store);
   check("la caché devuelve las mallas y el MISMO árbol", back && back.meshes.length === 62 && JSON.stringify(back.root) === JSON.stringify(res.root));

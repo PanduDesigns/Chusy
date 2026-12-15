@@ -29,14 +29,18 @@ const srcOf = (f) => (f && f.appProperties && f.appProperties.src) || "";
 const isCurrentMesh = (f, version = MESH_FILE_VERSION) => !!f && f.appProperties && String(f.appProperties.mv) === String(version);
 const ageOf = (f, now) => { const t = Date.parse(f && f.createdTime); return Number.isFinite(t) ? now - t : 0; }; // sin fecha: «recién creado» (no se toca)
 
+// v104: `wantInfo` = además exige la marca `inf` (la malla se calculó leyendo las descripciones y subconjuntos del STEP). Las mallas anteriores SIGUEN valiendo para
+// el visor (la tablet no se queda sin malla); el barrido, con `wantInfo`, las recalcula poco a poco y la limpieza retira después la vieja.
+const isFullMesh = (f, version, wantInfo) => isCurrentMesh(f, version) && (!wantInfo || String(f.appProperties.inf) === "1");
+
 /** ¿Una malla vale para este STEP? (existe y es del formato actual). Lo usa el ejecutor y el visor. */
-export const hasCurrentMesh = (meshFiles, version = MESH_FILE_VERSION) => (meshFiles || []).some((f) => isCurrentMesh(f, version));
+export const hasCurrentMesh = (meshFiles, version = MESH_FILE_VERSION, wantInfo = false) => (meshFiles || []).some((f) => isFullMesh(f, version, wantInfo));
 
 /**
  * Qué hacer con lo que hay en Drive. `files` = todos los archivos de Chusy (STEP, miniaturas, mallas…); `failed` = `{ idDelSTEP: { t, m } }`.
  * `todo` sale ordenado de mayor a menor tamaño.
  */
-export function planMeshSweep({ files = [], complete = true, now = Date.now(), failed = {}, maxBytes = CAD_MAX_FILE_BYTES, version = MESH_FILE_VERSION } = {}) {
+export function planMeshSweep({ files = [], complete = true, now = Date.now(), failed = {}, maxBytes = CAD_MAX_FILE_BYTES, version = MESH_FILE_VERSION, wantInfo = false } = {}) {
   const steps = [];
   const meshes = [];
   for (const f of files) {
@@ -55,7 +59,7 @@ export function planMeshSweep({ files = [], complete = true, now = Date.now(), f
   }
   const out = { todo: [], upToDate: 0, tooBig: [], recentlyFailed: [], trash: [], steps: steps.length, meshes: meshes.length, complete: !!complete };
   for (const step of steps) {
-    if (hasCurrentMesh(meshesBySrc.get(step.id), version)) { out.upToDate++; continue; }
+    if (hasCurrentMesh(meshesBySrc.get(step.id), version, wantInfo)) { out.upToDate++; continue; }
     if ((Number(step.size) || 0) > maxBytes) { out.tooBig.push(step); continue; }
     const fail = failed && failed[step.id];
     if (fail && now - Number(fail.t) < MESH_FAILURE_RETRY_MS) { out.recentlyFailed.push(step); continue; }
@@ -69,7 +73,7 @@ export function planMeshSweep({ files = [], complete = true, now = Date.now(), f
         continue;
       }
       const sorted = [...list].sort((a, b) => (Date.parse(b.createdTime) || 0) - (Date.parse(a.createdTime) || 0));
-      const keep = sorted.find((m) => isCurrentMesh(m, version));
+      const keep = sorted.find((m) => isFullMesh(m, version, wantInfo));
       if (!keep) continue; // aún no hay una buena: lo viejo se queda hasta que la haya
       for (const m of sorted) if (m !== keep && ageOf(m, now) >= MESH_DUPLICATE_MIN_AGE_MS) out.trash.push(m);
     }
@@ -110,7 +114,7 @@ const msgOf = (e) => (e && e.message) || String(e || "error");
  * signal, onStatus })` → `{ bytes }` (cad-mesh-bake.js). `onProgress({ phase, index, total, name, text, loaded, bytes })` avisa de cada paso.
  * Un fallo de UN STEP (no se pudo mallar) se apunta y se sigue; un fallo de Drive (sin red, sin permiso, sin espacio) para el barrido.
  */
-export async function runMeshSweep({ storage, bake, failedStore = null, signal, onProgress, uid = "", now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), limit = Infinity, retryFailed = false } = {}) {
+export async function runMeshSweep({ storage, bake, failedStore = null, signal, onProgress, uid = "", now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), limit = Infinity, retryFailed = false, wantInfo = false } = {}) {
   const report = (p) => { if (onProgress) { try { onProgress(p); } catch (e) { /* un fallo al pintar no para el barrido */ } } };
   const summary = { steps: 0, upToDate: 0, todo: 0, baked: 0, failed: 0, skipped: 0, tooBig: 0, recentlyFailed: 0, trashed: 0, stopped: false, complete: true, error: null };
   const stop = () => !!(signal && signal.aborted);
@@ -123,7 +127,7 @@ export async function runMeshSweep({ storage, bake, failedStore = null, signal, 
     summary.error = msgOf(e);
     return summary;
   }
-  const plan = planMeshSweep({ files: listing.files, complete: listing.complete, now: now(), failed: failedStore ? failedStore.load() : {} });
+  const plan = planMeshSweep({ files: listing.files, complete: listing.complete, now: now(), failed: failedStore ? failedStore.load() : {}, wantInfo });
   Object.assign(summary, { steps: plan.steps, upToDate: plan.upToDate, todo: plan.todo.length, tooBig: plan.tooBig.length, recentlyFailed: plan.recentlyFailed.length, complete: plan.complete });
   report({ phase: "plan", total: plan.todo.length, text: plan.todo.length ? `Faltan ${plan.todo.length} mallas por calcular.` : "Todas las piezas 3D tienen su malla." });
 
@@ -135,7 +139,7 @@ export async function runMeshSweep({ storage, bake, failedStore = null, signal, 
     const base = { index, total: Math.min(plan.todo.length, limit), name: step.name };
     report({ ...base, phase: "check", text: "Comprobando…" });
     try { // otro administrador pudo adelantarse mientras tanto
-      if (hasCurrentMesh(await storage.findMeshes(step.id, { signal }))) { summary.skipped++; continue; }
+      if (hasCurrentMesh(await storage.findMeshes(step.id, { signal }), MESH_FILE_VERSION, wantInfo)) { summary.skipped++; continue; }
     } catch (e) {
       if (isAbort(e)) { summary.stopped = true; break; }
       // si no se pudo comprobar se calcula igual: lo peor que pasa es una malla repetida, y la limpieza la quita

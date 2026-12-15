@@ -4,7 +4,10 @@
 // Lógica pura (sin DOM ni Three.js). El visor (components/cad-viewer-modal.js) pinta el panel «Piezas» con esto y le pasa a
 // cad-model.js (`setCadMeshesHidden`) el conjunto de mallas ocultas.
 //
-//   buildAssemblyTree(root, { meshCount, meshNames })  →  { nodes, root, partCount, hasNames }
+//   buildAssemblyTree(root, { meshCount, meshNames, info })  →  { nodes, root, partCount, hasNames, hasDescriptions }
+//       v103: occt-import-js APLANA los subensamblajes (un subconjunto llega como UN nodo con todas sus mallas y sin hijos). Aquí se
+//       vuelve a abrir: cada malla pasa a ser una pieza del subconjunto y, con `info` (la estructura que viaja en el propio STEP,
+//       cad-step-info.js), también se recuperan los sub-subconjuntos y la `description` de cada nodo.
 //       `root` es el `root` de occt-import-js: `{ name, meshes: [índice de malla], children: [...] }`. Sin `root` (caché antigua, STEP sin
 //       estructura) sale una lista plana con una pieza por malla.
 //       Un nodo: `{ id, name, depth, kind: 'assembly'|'group'|'part', meshes: [mallas propias], all: [todas las de debajo], children, parent }`.
@@ -15,6 +18,8 @@
 //   isolatedHidden(tree, node)            →  Set nuevo con todo oculto salvo ese nodo
 //   filterAssemblyNodes(tree, query)      →  Set de ids de nodos que se enseñan (coincidencias, sus ascendientes y sus descendientes)
 // ============================================================================
+
+import { buildInfoIndex, describeName, expandFlattened } from "./cad-step-info.js";
 
 const normalizeName = (s) => String(s || "").trim();
 const fold = (s) => normalizeName(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -36,12 +41,25 @@ function collectMeshes(node, out = []) {
   return out;
 }
 
-export function buildAssemblyTree(root, { meshCount = 0, meshNames = [] } = {}) {
+export function buildAssemblyTree(root, { meshCount = 0, meshNames = [], info = null } = {}) {
   const nodes = [];
   let seq = 0;
   const seen = new Set();
   const valid = (i) => Number.isInteger(i) && i >= 0 && i < meshCount && !seen.has(i);
-  const mk = (data) => { const n = { id: seq++, name: "", depth: 0, kind: "part", meshes: [], all: [], children: [], parent: null, ...data }; nodes.push(n); return n; };
+  const mk = (data) => { const n = { id: seq++, name: "", description: "", depth: 0, kind: "part", meshes: [], all: [], children: [], parent: null, ...data }; nodes.push(n); return n; };
+  const index = info ? buildInfoIndex(info) : null;
+
+  // v103: un nodo sin hijos con VARIAS mallas puede ser un subconjunto que el lector aplanó (cada malla, una pieza suya) o una pieza con varios
+  // cuerpos (que sigue siendo UNA pieza). Se abre solo con pruebas: (a) la estructura del propio STEP dice que ese producto lleva piezas, o
+  // (b) sus mallas tienen al menos dos nombres propios distintos (un cuerpo sin nombre o «Solid» no cuenta).
+  function openFlattened(name, own) {
+    const names = own.map((i) => normalizeName(meshNames[i]));
+    const found = index ? expandFlattened(index, name, names) : null;
+    const conv = (list) => list.map((n) => (n.kids ? { name: n.name, own: [], kids: conv(n.kids) } : { name: n.name, own: [own[n.mesh]], kids: [] }));
+    if (found) return conv(found);
+    const named = new Set(names.filter((n) => !isGenericPartName(n)).map((n) => baseInstanceName(n).toLowerCase()));
+    return named.size >= 2 ? own.map((i, k) => ({ name: names[k], own: [i], kids: [] })) : null;
+  }
 
   // 1) El árbol del STEP, con las mallas inválidas o repetidas fuera.
   function convert(src) {
@@ -49,6 +67,10 @@ export function buildAssemblyTree(root, { meshCount = 0, meshNames = [] } = {}) 
     own.forEach((i) => seen.add(i));
     const kids = (src.children || []).map(convert).filter(Boolean);
     if (!own.length && !kids.length) return null;
+    if (!kids.length && own.length >= 2) {
+      const opened = openFlattened(normalizeName(src.name), own);
+      if (opened) return { name: normalizeName(src.name), own: [], kids: opened };
+    }
     return { name: normalizeName(src.name), own, kids };
   }
   let raw = root && (root.children || root.meshes) ? convert(root) : null;
@@ -115,9 +137,12 @@ export function buildAssemblyTree(root, { meshCount = 0, meshNames = [] } = {}) 
     return node;
   }
   const top = build(raw, 0, null);
+  // v103: la descripción de cada nodo, la que viaja en el STEP (un grupo «Tornillo ×40» toma la de «Tornillo»).
+  if (index) nodes.forEach((n) => { n.description = describeName(index, n.kind === "group" ? n.baseName : n.name) || (n === top ? describeName(index, raw.name) : ""); });
   const partCount = nodes.filter((n) => n.kind === "part").length;
   const hasNames = nodes.some((n) => n.kind === "part" && !/^Pieza \d+$/.test(n.name));
-  return { nodes, root: top, partCount, hasNames };
+  const hasDescriptions = nodes.some((n) => !!n.description);
+  return { nodes, root: top, partCount, hasNames, hasDescriptions };
 }
 
 /** Estado de visibilidad de un nodo: `hidden` = Set de mallas ocultas; `built` (opcional) = Set de las dibujadas (las demás no cuentan). */
@@ -154,7 +179,7 @@ export function filterAssemblyNodes(tree, query) {
   const words = fold(query).split(/\s+/).filter(Boolean);
   if (!words.length) return null; // null = sin filtro
   const show = new Set();
-  const matches = (n) => { const f = fold(n.name); return words.every((w) => f.includes(w)); };
+  const matches = (n) => { const f = fold(`${n.name} ${n.description || ""}`); return words.every((w) => f.includes(w)); };
   const visit = (n, forced) => {
     const self = forced || matches(n);
     let any = self;
@@ -219,10 +244,34 @@ export function findAssemblyNodes(tree, query, limit = 10) {
   const scored = [];
   for (const n of tree.nodes) {
     const f = fold(n.name);
-    if (!words.every((w) => f.includes(w))) continue;
-    const starts = f.startsWith(words[0]) ? 0 : 1;
+    const withDesc = n.description ? `${f} ${fold(n.description)}` : f;
+    if (!words.every((w) => withDesc.includes(w))) continue;
+    const starts = f.startsWith(words[0]) ? 0 : withDesc.includes(words[0]) && !f.includes(words[0]) ? 2 : 1;
     scored.push({ n, score: starts * 2 + (n.kind === "part" ? 0 : 1) });
   }
   scored.sort((a, b) => a.score - b.score || a.n.name.localeCompare(b.n.name, "es", { numeric: true }));
   return scored.slice(0, limit).map((x) => x.n);
+}
+
+// ---- v103 · subconjuntos navegables ----
+
+/** Los nodos «reales» de un camino (sin el ensamblaje raíz ni los grupos «Tornillo ×40»): de fuera adentro. Sirve para el «Dentro de: A › B». */
+export function nodeAncestors(node) {
+  const out = [];
+  for (let p = node && node.parent; p; p = p.parent) if (p.kind !== "group" && p.parent) out.push(p);
+  return out.reverse();
+}
+
+/** El subconjunto más interno que contiene al nodo (o él mismo si ya lo es); `null` si solo cuelga del ensamblaje raíz o de grupos. */
+export function enclosingAssembly(node) {
+  for (let p = node; p; p = p.parent) if (p.kind === "assembly" && p.parent) return p;
+  return null;
+}
+
+/** Cuántas piezas y subconjuntos hay debajo de un nodo (sin contar grupos). */
+export function nodeCounts(node) {
+  let parts = 0, assemblies = 0;
+  const walk = (n) => n.children.forEach((c) => { if (c.kind === "part") parts++; else if (c.kind === "assembly") assemblies++; walk(c); });
+  walk(node);
+  return { parts, assemblies };
 }

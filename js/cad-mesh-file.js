@@ -14,7 +14,9 @@
 //   bytes 12-15  longitud H de la cabecera JSON (uint32)
 //   bytes 16…    cabecera JSON en UTF-8 (H bytes) y relleno hasta múltiplo de 4
 //   después      por cada malla y en este orden: posiciones (Float32 × p), normales (Float32 × n; n = 0 si no hay) e índices (Uint32 × i)
-// La cabecera: { v, tess, srcName, srcSize, srcId, createdAt, root, meshes: [{ name, color, brep_faces, p, n, i }] }.
+// La cabecera: { v, tess, srcName, srcSize, srcId, createdAt, root, info?, meshes: [{ name, color, brep_faces, p, n, i }] }.
+// `info` (v104, opcional: NO cambia la versión del formato; una malla anterior no lo trae y se abre igual) = los nombres, descripciones y subconjuntos que viajan
+// en el STEP (cad-step-info.js): sin él la tablet, que no lee el STEP, no podría enseñar descripciones ni abrir los subconjuntos anidados.
 // El archivo entero puede ir comprimido con gzip (empieza por 0x1F 0x8B): se detecta al leerlo, no hace falta ninguna marca aparte.
 //
 //   encodeMeshFile(datos) / decodeMeshFile(bytes)              sin comprimir (síncronas)
@@ -47,7 +49,7 @@ const HEAD = 16;
 const pad4 = (n) => (4 - (n % 4)) % 4;
 
 /** Las mallas (con la forma de `occtResultToWorkerMeshes`: arrays tipados) y su árbol → bytes sin comprimir. */
-export function encodeMeshFile({ meshes, root = null, tess = "normal", srcName = "", srcSize = 0, srcId = "", createdAt = new Date().toISOString() } = {}) {
+export function encodeMeshFile({ meshes, root = null, info = null, tess = "normal", srcName = "", srcSize = 0, srcId = "", createdAt = new Date().toISOString() } = {}) {
   const list = Array.isArray(meshes) ? meshes : [];
   if (!list.length) throw new MeshFileError("empty", "No hay ninguna malla que guardar.");
   const heads = list.map((m) => {
@@ -61,7 +63,7 @@ export function encodeMeshFile({ meshes, root = null, tess = "normal", srcName =
       p, n, i,
     };
   });
-  const headerBytes = new TextEncoder().encode(JSON.stringify({ v: MESH_FILE_VERSION, tess, srcName: String(srcName), srcSize: Number(srcSize) || 0, srcId: String(srcId), createdAt, root: root && typeof root === "object" ? root : null, meshes: heads }));
+  const headerBytes = new TextEncoder().encode(JSON.stringify({ v: MESH_FILE_VERSION, tess, srcName: String(srcName), srcSize: Number(srcSize) || 0, srcId: String(srcId), createdAt, root: root && typeof root === "object" ? root : null, ...(info && typeof info === "object" ? { info } : {}), meshes: heads }));
   const dataStart = HEAD + headerBytes.length + pad4(headerBytes.length);
   const dataBytes = heads.reduce((n, h) => n + (h.p + h.n + h.i) * 4, 0);
   const out = new Uint8Array(dataStart + dataBytes);
@@ -119,12 +121,13 @@ export function decodeMeshFile(input) {
     meta: { version, tess: String(header.tess || "normal"), srcName: String(header.srcName || ""), srcSize: Number(header.srcSize) || 0, srcId: String(header.srcId || ""), createdAt: header.createdAt || null },
     meshes,
     root: header.root && typeof header.root === "object" ? header.root : null,
+    info: header.info && typeof header.info === "object" ? header.info : null,
   };
 }
 
 /** Lo decodificado → el resultado con la forma de occt-import-js (lo que espera `buildCadModelAsync` y la caché). */
 export function meshFileToOcctResult(decoded) {
-  return workerMeshesToOcctResult(decoded.meshes, decoded.root);
+  return workerMeshesToOcctResult(decoded.meshes, decoded.root, decoded.info || null);
 }
 
 // ---------------------------------------------------------------------------------------------- gzip (si el navegador lo sabe)

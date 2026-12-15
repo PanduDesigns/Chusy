@@ -83,7 +83,7 @@ function fakeDrive({ files: initial, existingFor = {}, failUpload = null, failDo
     listChusyFiles: async () => ({ files: [...d.files], complete: true }),
     findMeshes: async (id) => { d.log.push(`find:${id}`); return [...(existingFor[id] ? [meshOf(`late-${id}`, id, 0.1)] : []), ...d.files.filter((f) => f.appProperties && f.appProperties.role === "mesh" && f.appProperties.src === id)]; },
     downloadBlob: async (att) => { d.log.push(`down:${att.driveId}`); if (failDownload[att.driveId]) { const e = new Error("no está"); e.code = failDownload[att.driveId]; throw e; } return new Blob([new Uint8Array(Number(att.size) || 8)]); },
-    uploadMesh: async (blob, o) => { d.log.push(`up:${o.srcId}`); if (failUpload) throw failUpload; d.uploaded.push({ srcId: o.srcId, srcName: o.srcName, size: blob.size, uid: o.uid }); d.files.push(meshOf(`m-${o.srcId}`, o.srcId, 0.01)); return { driveId: `m-${o.srcId}` }; },
+    uploadMesh: async (blob, o) => { d.log.push(`up:${o.srcId}`); if (failUpload) throw failUpload; d.uploaded.push({ srcId: o.srcId, srcName: o.srcName, size: blob.size, uid: o.uid }); { const m = meshOf(`m-${o.srcId}`, o.srcId, 0.01); m.appProperties.inf = "1"; d.files.push(m); } /* v104: las mallas nuevas llevan la marca `inf` */ return { driveId: `m-${o.srcId}` }; },
     trashFiles: async (ids) => { d.trashed.push(...ids); return { ok: ids.length, failed: 0 }; },
   };
   return d;

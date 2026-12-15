@@ -36,11 +36,12 @@ import {
 } from "../cad-model.js";
 import { CAD_COLOR_MODES, CAD_COLOR_LABELS, resolveColorMode } from "../cad-colors.js";
 import { computeSectionPlane, isPointClipped, formatSectionPosition, installSectionShading, sectionQuad, sectionTForPoint, closestParamOnAxis, SECTION_AXES, SECTION_CAP_COLOR } from "../cad-section.js";
-import { buildAssemblyTree, nodeVisibility, nodeGhost, hideToggled, ghostToggled, isolatedState, isIsolated, filterAssemblyNodes, findAssemblyNodes } from "../cad-assembly.js";
+import { buildAssemblyTree, nodeVisibility, nodeGhost, hideToggled, ghostToggled, isolatedState, isIsolated, filterAssemblyNodes, findAssemblyNodes, nodeAncestors, enclosingAssembly, nodeCounts } from "../cad-assembly.js";
+import { scanStepInfo } from "../cad-step-info.js";
 import { computeExplodeOffsets, explodeFactor } from "../cad-explode.js";
 import { cubeFaces, cubeCameraTransform, CUBE_SIZE } from "../cad-cube.js";
 import { MASS_MATERIALS, materialDensity, massKg, fmtNum } from "../cad-mass.js";
-import { buildBomRows, bomTotals, bomToText } from "../cad-bom.js";
+import { buildBomRows, bomTotals, bomToText, buildBomTree, flattenBomTree, bomTreeTotals, bomTreeToText } from "../cad-bom.js";
 import { composeCapture, canvasToBlob, captureFileName, copyImageToClipboard, downloadBlob } from "../cad-capture.js";
 import { SHORTCUTS, actionForKey, isTypingTarget } from "../cad-shortcuts.js";
 import { createAoPass } from "../cad-ao.js";
@@ -136,45 +137,56 @@ export function openCadViewerModal(options = {}) {
           <button type="button" class="cad-viewer-close" data-cad="close" title="Cerrar (Esc)" aria-label="Cerrar">✕</button>
         </header>
         <div class="cad-viewer-toolbar" data-cad="toolbar" hidden>
-          <div class="cad-viewer-group" role="group" aria-label="Vistas">
-            ${["iso", "front", "top", "side"].map((v) => `<button type="button" class="cad-viewer-btn" data-view="${v}">${CAD_VIEW_LABELS[v]}</button>`).join("")}
-            <button type="button" class="cad-viewer-btn" data-view="fit">Ajustar a pantalla</button>
+          <div class="cad-tbtabs" role="tablist" aria-label="Botones del visor por categorías">
+            <button type="button" role="tab" class="cad-tbtab" data-tbtab="view" aria-selected="true">🎥 Vista</button>
+            <button type="button" role="tab" class="cad-tbtab" data-tbtab="style" aria-selected="false">🎨 Estilo</button>
+            <button type="button" role="tab" class="cad-tbtab" data-tbtab="measure" aria-selected="false">📏 Medir</button>
+            <button type="button" role="tab" class="cad-tbtab" data-tbtab="assembly" data-assembly hidden aria-selected="false">🧩 Conjunto</button>
+            <button type="button" role="tab" class="cad-tbtab" data-tbtab="tools" aria-selected="false">🛠 Herramientas</button>
+            <button type="button" class="cad-tbtabs__fold" data-cad="toolbar-fold" aria-expanded="true" title="Plegar o desplegar los botones (deja más sitio al 3D)" aria-label="Plegar los botones">▴</button>
           </div>
-          <div class="cad-viewer-group" role="group" aria-label="Visualización">
-            <button type="button" class="cad-viewer-btn is-active" data-toggle="edges" aria-pressed="true">Aristas CAD (Edges)</button>
-            <button type="button" class="cad-viewer-btn" data-toggle="wireframe" aria-pressed="false">Alámbrico (Wireframe)</button>
-            <button type="button" class="cad-viewer-btn" data-toggle="grid" aria-pressed="false">Rejilla/Ejes</button>
-            <button type="button" class="cad-viewer-btn" data-toggle="ao" aria-pressed="false" title="Oscurece los huecos y las esquinas para leer mejor las formas (puede ir más lenta, sobre todo en tablets)">Sombreado (AO)</button>
-            <label class="cad-viewer-select" data-cad="ao-label" hidden title="Cuánto oscurece">Intensidad <input type="range" min="20" max="150" step="5" value="80" data-cad="ao-intensity" aria-label="Intensidad del sombreado"></label>
-            <label class="cad-viewer-select" title="Cómo se colorean las piezas: en gris, con los colores del STEP o cada pieza de un color">Color
-              <select data-cad="color-mode">${CAD_COLOR_MODES.map((m) => `<option value="${m}">${CAD_COLOR_LABELS[m]}</option>`).join("")}</select>
-            </label>
-            <label class="cad-viewer-select" title="Qué eje de la pieza es el vertical (Inventor usa Y por defecto)">Eje vertical
-              <select data-cad="up-axis"><option value="y">Y</option><option value="z">Z</option></select>
-            </label>
-          </div>
-          <div class="cad-viewer-group" role="group" aria-label="Medir">
-            <button type="button" class="cad-viewer-btn" data-mode="point-to-point" aria-pressed="false">📏 Punto a Punto</button>
-            <button type="button" class="cad-viewer-btn" data-mode="face-to-face" aria-pressed="false">📐 Cara a Cara</button>
-            <button type="button" class="cad-viewer-btn" data-mode="diameter" aria-pressed="false">⌀ Diámetro</button>
-            <button type="button" class="cad-viewer-btn" data-cad="clear">🗑️ Limpiar medidas</button>
-          </div>
-          <div class="cad-viewer-group" role="group" aria-label="Cámara">
-            <button type="button" class="cad-viewer-btn" data-cad="projection" aria-pressed="false" title="Cambia entre perspectiva y ortográfica">◇ Perspectiva</button>
-            <button type="button" class="cad-viewer-btn" data-cad="spacemouse" aria-pressed="false" hidden title="Usa tu ratón 3Dconnexion (SpaceMouse) para mover la cámara">🖲 Ratón 3D</button>
-            <button type="button" class="cad-viewer-btn" data-cad="spacemouse-config" hidden title="Invertir ejes del ratón 3D" aria-label="Ajustes del ratón 3D">⚙</button>
-          </div>
-          <div class="cad-viewer-group" role="group" aria-label="Herramientas">
-            <button type="button" class="cad-viewer-btn" data-cad="capture" aria-pressed="false" title="Captura de imagen de lo que ves (C)">📷 Captura</button>
-            <button type="button" class="cad-viewer-btn" data-cad="find" data-assembly hidden title="Buscar una pieza por su nombre y verla (/)">🔎 Buscar pieza</button>
-            <button type="button" class="cad-viewer-btn" data-cad="bom" data-assembly hidden title="Lista de piezas (despiece) para copiar o llevar a Excel (L)">📋 Lista de piezas</button>
-            <button type="button" class="cad-viewer-btn" data-mode="note" data-notes aria-pressed="false" hidden title="Clava una nota en un punto de la pieza para el equipo (N)">📌 Nota</button>
-            <button type="button" class="cad-viewer-btn" data-cad="help" aria-label="Atajos de teclado" title="Atajos de teclado (?)">⌨</button>
-          </div>
-          <div class="cad-viewer-group" role="group" aria-label="Sección y piezas">
-            <button type="button" class="cad-viewer-btn" data-cad="section-toggle" aria-pressed="false" title="Corta el modelo con un plano para ver las piezas por dentro">✂️ Sección</button>
-            <button type="button" class="cad-viewer-btn" data-mode="hide-part" aria-pressed="false" data-assembly hidden title="Haz clic en una pieza del ensamblaje para ocultarla">🖱 Ocultar pieza con clic</button>
-            <button type="button" class="cad-viewer-btn" data-cad="show-all-toolbar" data-assembly hidden title="Vuelve a mostrar todas las piezas ocultas">👁 Mostrar todo</button>
+          <div class="cad-tbpanes" data-cad="tbpanes">
+            <div class="cad-viewer-group" role="tabpanel" data-tbpane="view" aria-label="Vista y cámara">
+              ${["iso", "front", "top", "side"].map((v) => `<button type="button" class="cad-viewer-btn" data-view="${v}">${CAD_VIEW_LABELS[v]}</button>`).join("")}
+              <button type="button" class="cad-viewer-btn" data-view="fit">Ajustar a pantalla</button>
+              <button type="button" class="cad-viewer-btn" data-cad="projection" aria-pressed="false" title="Cambia entre perspectiva y ortográfica">◇ Perspectiva</button>
+              <label class="cad-viewer-select" title="Qué eje de la pieza es el vertical (Inventor usa Y por defecto)">Eje vertical
+                <select data-cad="up-axis"><option value="y">Y</option><option value="z">Z</option></select>
+              </label>
+              <button type="button" class="cad-viewer-btn" data-cad="spacemouse" aria-pressed="false" hidden title="Usa tu ratón 3Dconnexion (SpaceMouse) para mover la cámara">🖲 Ratón 3D</button>
+              <button type="button" class="cad-viewer-btn" data-cad="spacemouse-config" hidden title="Invertir ejes del ratón 3D" aria-label="Ajustes del ratón 3D">⚙</button>
+            </div>
+            <div class="cad-viewer-group" role="tabpanel" data-tbpane="style" aria-label="Estilo de dibujo" hidden>
+              <button type="button" class="cad-viewer-btn is-active" data-toggle="edges" aria-pressed="true">Aristas CAD (Edges)</button>
+              <button type="button" class="cad-viewer-btn" data-toggle="wireframe" aria-pressed="false">Alámbrico (Wireframe)</button>
+              <button type="button" class="cad-viewer-btn" data-toggle="grid" aria-pressed="false">Rejilla/Ejes</button>
+              <button type="button" class="cad-viewer-btn" data-toggle="ao" aria-pressed="false" title="Oscurece los huecos y las esquinas para leer mejor las formas (puede ir más lenta, sobre todo en tablets)">Sombreado (AO)</button>
+              <label class="cad-viewer-select" data-cad="ao-label" hidden title="Cuánto oscurece">Intensidad <input type="range" min="20" max="150" step="5" value="80" data-cad="ao-intensity" aria-label="Intensidad del sombreado"></label>
+              <label class="cad-viewer-select" title="Cómo se colorean las piezas: en gris, con los colores del STEP o cada pieza de un color">Color
+                <select data-cad="color-mode">${CAD_COLOR_MODES.map((m) => `<option value="${m}">${CAD_COLOR_LABELS[m]}</option>`).join("")}</select>
+              </label>
+            </div>
+            <div class="cad-viewer-group" role="tabpanel" data-tbpane="measure" aria-label="Medir" hidden>
+              <button type="button" class="cad-viewer-btn" data-mode="point-to-point" aria-pressed="false">📏 Punto a Punto</button>
+              <button type="button" class="cad-viewer-btn" data-mode="face-to-face" aria-pressed="false">📐 Cara a Cara</button>
+              <button type="button" class="cad-viewer-btn" data-mode="diameter" aria-pressed="false">⌀ Diámetro</button>
+              <button type="button" class="cad-viewer-btn" data-cad="clear">🗑️ Limpiar medidas</button>
+            </div>
+            <div class="cad-viewer-group" role="tabpanel" data-tbpane="assembly" aria-label="Piezas y subconjuntos" hidden>
+              <button type="button" class="cad-viewer-btn" data-cad="find" data-assembly hidden title="Buscar una pieza o un subconjunto por su nombre o descripción y verlo (/)">🔎 Buscar pieza</button>
+              <button type="button" class="cad-viewer-btn" data-cad="bom" data-assembly hidden title="Lista de materiales con subconjuntos y descripciones, para copiar o llevar a Excel (L)">📋 Lista de materiales</button>
+              <label class="cad-viewer-select" data-assembly hidden title="Qué se elige al hacer clic en el 3D: la pieza o el subconjunto al que pertenece">Un clic elige
+                <select data-cad="pick-level"><option value="part">la pieza</option><option value="assembly">el subconjunto</option></select>
+              </label>
+              <button type="button" class="cad-viewer-btn" data-mode="hide-part" aria-pressed="false" data-assembly hidden title="Haz clic en una pieza (o subconjunto, según «Un clic elige») para ocultarla">🖱 Ocultar con clic</button>
+              <button type="button" class="cad-viewer-btn" data-cad="show-all-toolbar" data-assembly hidden title="Vuelve a mostrar todas las piezas ocultas">👁 Mostrar todo</button>
+            </div>
+            <div class="cad-viewer-group" role="tabpanel" data-tbpane="tools" aria-label="Herramientas" hidden>
+              <button type="button" class="cad-viewer-btn" data-cad="section-toggle" aria-pressed="false" title="Corta el modelo con un plano para ver las piezas por dentro">✂️ Sección</button>
+              <button type="button" class="cad-viewer-btn" data-cad="capture" aria-pressed="false" title="Captura de imagen de lo que ves (C)">📷 Captura</button>
+              <button type="button" class="cad-viewer-btn" data-mode="note" data-notes aria-pressed="false" hidden title="Clava una nota en un punto de la pieza para el equipo (N)">📌 Nota</button>
+              <button type="button" class="cad-viewer-btn" data-cad="help" aria-label="Atajos de teclado" title="Atajos de teclado (?)">⌨ Atajos</button>
+            </div>
           </div>
         </div>
         <div class="cad-viewer-body">
@@ -184,8 +196,12 @@ export function openCadViewerModal(options = {}) {
             <div class="cad-viewer-message" data-cad="message"></div>
             <div class="cad-selection" data-cad="selection" hidden>
               <div class="cad-selection__name" data-cad="selection-name"></div>
+              <div class="cad-selection__desc" data-cad="selection-desc" hidden></div>
+              <div class="cad-selection__path" data-cad="selection-path" hidden></div>
               <div class="cad-selection__dims" data-cad="selection-dims"></div>
+              <div class="cad-selection__count" data-cad="selection-count" hidden></div>
               <div class="cad-selection__actions">
+                <button type="button" class="cad-viewer-btn" data-cad="sel-up" hidden title="Elegir el subconjunto al que pertenece esta pieza (U)">⬆ Subconjunto</button>
                 <button type="button" class="cad-viewer-btn" data-cad="sel-hide" title="Ocultar la pieza elegida">Ocultar</button>
                 <button type="button" class="cad-viewer-btn" data-cad="sel-ghost" title="Poner la pieza elegida transparente">Transparente</button>
                 <button type="button" class="cad-viewer-btn" data-cad="sel-solo" title="Ver solo la pieza elegida">Solo esta</button>
@@ -224,14 +240,16 @@ export function openCadViewerModal(options = {}) {
               <div class="cad-help__head"><strong>⌨ Atajos de teclado</strong><button type="button" class="cad-section__close" data-cad="help-close" aria-label="Cerrar la ayuda">✕</button></div>
               <div class="cad-help__body" data-cad="help-body"></div>
             </div>
-            <div class="cad-bom" data-cad="bom-box" hidden role="dialog" aria-label="Lista de piezas">
+            <div class="cad-bom" data-cad="bom-box" hidden role="dialog" aria-label="Lista de materiales">
               <div class="cad-bom__head">
-                <strong>📋 Lista de piezas</strong>
+                <strong>📋 Lista de materiales</strong>
+                <label title="Por niveles: cada subconjunto con sus piezas debajo. Plana: todas las piezas sumadas, vengan del subconjunto que vengan">Ver <select data-cad="bom-mode"><option value="levels">Por niveles (subconjuntos)</option><option value="flat">Plana (piezas sumadas)</option></select></label>
                 <label><input type="checkbox" data-cad="bom-visible"> Solo las visibles</label>
                 <label>Material <select data-cad="bom-material">${MASS_MATERIALS.map((m) => `<option value="${m.id}">${m.label}</option>`).join("")}</select></label>
                 <button type="button" class="cad-section__close" data-cad="bom-close" aria-label="Cerrar la lista">✕</button>
               </div>
-              <div class="cad-bom__scroll"><table class="cad-bom__table"><thead><tr><th>Nº</th><th>Pieza</th><th>Cant.</th><th>Largo</th><th>Ancho</th><th>Alto</th><th>Vol. cm³</th><th>kg ud.</th><th>kg total</th></tr></thead><tbody data-cad="bom-body"></tbody></table></div>
+              <div class="cad-bom__hint">Haz clic en una fila para verla en el 3D (doble clic: acercar la cámara). ▸ despliega un subconjunto.</div>
+              <div class="cad-bom__scroll"><table class="cad-bom__table"><thead><tr><th>Pos.</th><th>Pieza</th><th>Descripción</th><th>Cant.</th><th>Largo</th><th>Ancho</th><th>Alto</th><th>Vol. cm³</th><th>kg ud.</th><th>kg total</th></tr></thead><tbody data-cad="bom-body"></tbody></table></div>
               <div class="cad-bom__foot"><span data-cad="bom-summary"></span><span class="cad-bom__actions"><button type="button" class="cad-viewer-btn" data-cad="bom-copy">Copiar</button><button type="button" class="cad-viewer-btn" data-cad="bom-csv">Descargar CSV</button></span></div>
             </div>
             <div class="cad-cube" data-cad="cube" aria-label="Cubo de vistas: pulsa una cara para ir a esa vista"><div class="cad-cube__scene" data-cad="cube-scene"></div></div>
@@ -326,6 +344,44 @@ export function openCadViewerModal(options = {}) {
   const messageBox = q("message");
   const noticeBox = q("notice");
   const toolbar = q("toolbar");
+
+  // --- v103 · Botones del visor por categorías (pestañas) --------------------------------------------------------------------------------
+  const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* sin almacenamiento */ } };
+  const tbTabs = [...toolbar.querySelectorAll("[data-tbtab]")], tbPanes = [...toolbar.querySelectorAll("[data-tbpane]")], tbFoldBtn = q("toolbar-fold");
+  let tbTab = lsGet("chusy_cad_toolbar_tab") || "view";
+  let tbFolded = lsGet("chusy_cad_toolbar_folded") === "1";
+  /** Qué pestañas llevan algo en marcha (una medida, la sección, la captura): un puntito para no olvidarlo aunque la pestaña esté cerrada. */
+  const TB_BUSY = '[data-mode].is-active, [data-cad="section-toggle"].is-active, [data-cad="capture"].is-active';
+  function refreshToolbarTabs() {
+    if (!tbTabs.some((t) => t.dataset.tbtab === tbTab && !t.hidden)) tbTab = "view";
+    tbTabs.forEach((t) => {
+      const on = t.dataset.tbtab === tbTab;
+      t.setAttribute("aria-selected", String(on));
+      t.classList.toggle("is-current", on && !tbFolded);
+      const pane = tbPanes.find((p) => p.dataset.tbpane === t.dataset.tbtab);
+      t.classList.toggle("has-active", !!(pane && pane.querySelector(TB_BUSY)));
+    });
+    tbPanes.forEach((pane) => { pane.hidden = tbFolded || pane.dataset.tbpane !== tbTab; });
+    tbFoldBtn.textContent = tbFolded ? "▾" : "▴";
+    tbFoldBtn.setAttribute("aria-expanded", String(!tbFolded));
+    tbFoldBtn.setAttribute("aria-label", tbFolded ? "Desplegar los botones" : "Plegar los botones");
+  }
+  function showToolbarTab(name, { remember = true } = {}) {
+    tbTab = name;
+    if (remember) lsSet("chusy_cad_toolbar_tab", name);
+    if (tbFolded) { tbFolded = false; lsSet("chusy_cad_toolbar_folded", "0"); }
+    refreshToolbarTabs();
+    resizeSoon();
+  }
+  function setToolbarFolded(folded) {
+    tbFolded = !!folded;
+    lsSet("chusy_cad_toolbar_folded", tbFolded ? "1" : "0");
+    refreshToolbarTabs();
+    resizeSoon();
+  }
+  /** La barra cambia de alto al cambiar de pestaña o plegarse: el 3D se reajusta al sitio que queda. */
+  function resizeSoon() { if (typeof resize === "function" && model) { try { resize(); } catch (e) { /* aún sin escena */ } } }
   const panel = q("panel");
   const measuresList = q("measures");
   const measuresEmpty = q("measures-empty");
@@ -506,6 +562,9 @@ export function openCadViewerModal(options = {}) {
     const timer = setInterval(paint, 1000);
     try {
       const out = await parseStepAsync(buffer, { params: tessellationParams(tess), onStatus: (t) => { phase = t; paint(); }, signal: parseAbort ? parseAbort.signal : undefined, deps: parseDeps });
+      // v103: lo que viaja en el STEP además de la geometría (descripciones y subconjuntos); si falla, el visor sigue sin ellos
+      phase = "Leyendo nombres y descripciones…"; paint();
+      try { out.result.info = await scanStepInfo(buffer, { signal: parseAbort ? parseAbort.signal : undefined }); } catch (e) { if (isAbortError(e)) throw e; }
       return out.result;
     } finally {
       clearInterval(timer);
@@ -972,6 +1031,11 @@ export function openCadViewerModal(options = {}) {
       b.classList.toggle("is-active", on);
       b.setAttribute("aria-pressed", String(on));
     });
+    if (mode !== "none") { // v103: al activar una herramienta desde el teclado, la pestaña que la contiene se abre sola
+      const btn = toolbar.querySelector(`[data-mode="${mode}"]`), pane = btn && btn.closest("[data-tbpane]");
+      if (pane && (pane.dataset.tbpane !== tbTab || tbFolded)) { tbTab = pane.dataset.tbpane; tbFolded = false; }
+    }
+    refreshToolbarTabs();
     updateMeasureCursor();
     refreshHint();
     if (mode === "hide-part") showTab("parts"); else if (mode === "note") showTab("notes"); else if (mode !== "none" && mode !== "section-face") showTab("measures");
@@ -1688,12 +1752,15 @@ export function openCadViewerModal(options = {}) {
   }
 
   // --- v102 · Lista de piezas (despiece) -----------------------------------------------------------------------------------------------
-  const bomBox = q("bom-box"), bomBody = q("bom-body"), bomSummary = q("bom-summary"), bomVisible = q("bom-visible");
-  function currentBomRows() {
-    const all = new Set(assembly.tree.root.all.filter((m) => builtCadMeshes(model).has(m)));
-    const mass = cadMassOf(model, all);
-    const info = (node) => {
-      const ms = node.meshes.filter((m) => mass.perMesh.has(m));
+  const bomBox = q("bom-box"), bomBody = q("bom-body"), bomSummary = q("bom-summary"), bomVisible = q("bom-visible"), bomModeSel = q("bom-mode");
+  let bomMode = lsGet("chusy_cad_viewer_bom_mode") === "flat" ? "flat" : "levels";
+  bomModeSel.value = bomMode;
+  const bomOpenState = new Map(); // clave de fila → desplegada (lo que el usuario abrió o cerró a mano)
+  /** `getInfo` de la lista: medidas, volumen y fiabilidad de una pieza o de un subconjunto entero (todas sus mallas dibujadas). */
+  function bomInfoFn() {
+    const mass = cadMassOf(model, new Set(assembly.tree.root.all.filter((m) => builtCadMeshes(model).has(m))));
+    return (node) => {
+      const ms = node.all.filter((m) => mass.perMesh.has(m));
       if (!ms.length) return null;
       let size, volume = 0, reliable = true;
       if (ms.length === 1) size = mass.perMesh.get(ms[0]).size;
@@ -1701,22 +1768,72 @@ export function openCadViewerModal(options = {}) {
       ms.forEach((m) => { const p = mass.perMesh.get(m); volume += p.volume; reliable = reliable && p.reliable; });
       return { size, volume, reliable };
     };
-    return buildBomRows(assembly.tree, info, { onlyVisible: bomVisible.checked, isHidden: (m) => model.hidden.has(m), density: density() });
+  }
+  function currentBom() {
+    const opts = { onlyVisible: bomVisible.checked, isHidden: (m) => model.hidden.has(m), density: density() };
+    const info = bomInfoFn();
+    return bomMode === "flat" ? { mode: "flat", rows: buildBomRows(assembly.tree, info, opts) } : { mode: "levels", rows: buildBomTree(assembly.tree, info, opts) };
+  }
+  /** El nodo del árbol que representa una fila: la pieza o el subconjunto; si la fila suma varios iguales («Tornillo ×40»), un grupo con todos. */
+  function bomRowNode(r) {
+    const nodes = r.nodes || [];
+    if (nodes.length === 1) return nodes[0];
+    return { id: -1, name: `${r.name} ×${nodes.length}`, description: r.description || "", kind: "group", depth: 0, meshes: [], all: nodes.flatMap((n) => n.all), children: [], parent: null };
   }
   function renderBom() {
-    if (!assembly || !model) return;
-    const rows = currentBomRows();
+    if (!assembly || !model) return null;
+    const data = currentBom();
     bomBody.replaceChildren();
-    rows.forEach((r) => {
+    const num = (v, d) => (v === null ? "—" : fmtNum(v, d));
+    const addRow = (r, pos, { open = null, toggle = null } = {}) => {
       const tr = document.createElement("tr");
-      const cells = [r.n, r.name, r.qty, fmtNum(r.dims[0], 1), fmtNum(r.dims[1], 1), fmtNum(r.dims[2], 1), r.volumeCm3 === null ? "—" : fmtNum(r.volumeCm3, 2), r.unitKg === null ? "—" : fmtNum(r.unitKg, 3), r.totalKg === null ? "—" : fmtNum(r.totalKg, 3)];
-      cells.forEach((c, i) => { const td = document.createElement("td"); td.textContent = String(c); if (i !== 1) td.className = "is-num"; tr.appendChild(td); });
+      tr.className = `cad-bom__row cad-bom__row--${r.kind || "part"}`;
+      if (r.key && r.key === bomSelectedKey) tr.classList.add("is-selected");
+      const cell = (text, cls) => { const td = document.createElement("td"); td.textContent = String(text); if (cls) td.className = cls; tr.appendChild(td); return td; };
+      cell(pos, "is-pos");
+      const nameTd = cell("", "cad-bom__name");
+      nameTd.style.paddingLeft = `${8 + (r.level || 0) * 18}px`;
+      const caret = document.createElement("button");
+      caret.type = "button"; caret.className = "cad-bom__caret";
+      if (open !== null) { caret.textContent = open ? "▾" : "▸"; caret.setAttribute("aria-expanded", String(open)); caret.setAttribute("aria-label", `${open ? "Plegar" : "Desplegar"} ${r.name}`); caret.addEventListener("click", (ev) => { ev.stopPropagation(); toggle(); }); }
+      else { caret.disabled = true; caret.tabIndex = -1; caret.setAttribute("aria-hidden", "true"); }
+      nameTd.append(caret, document.createTextNode(r.name));
+      cell(r.description || "", "cad-bom__desc");
+      cell(r.qty, "is-num"); cell(fmtNum(r.dims[0], 1), "is-num"); cell(fmtNum(r.dims[1], 1), "is-num"); cell(fmtNum(r.dims[2], 1), "is-num");
+      cell(num(r.volumeCm3, 2), "is-num"); cell(num(r.unitKg, 3), "is-num"); cell(num(r.totalKg, 3), "is-num");
+      tr.addEventListener("click", () => selectBomRow(r));
+      tr.addEventListener("dblclick", () => { const n = bomRowNode(r); if (n && n.all.length) frameMeshes(new Set(n.all)); });
       bomBody.appendChild(tr);
-    });
-    const t = bomTotals(rows);
+    };
+    let summary;
+    if (data.mode === "flat") {
+      data.rows.forEach((r) => addRow(r, r.n));
+      const t = bomTotals(data.rows);
+      summary = `${nf(t.lines)} líneas · ${nf(t.pieces)} piezas${t.kg ? ` · ${fmtNum(t.kg, 2)} kg${t.incomplete ? " (sin contar las piezas sin volumen fiable)" : ""}` : ""}`;
+    } else {
+      const t = bomTreeTotals(data.rows);
+      const isOpen = (r) => (bomOpenState.has(r.key) ? bomOpenState.get(r.key) : t.lines <= 250 || r.level < 1);
+      flattenBomTree(data.rows, isOpen).forEach((r) => {
+        const hasKids = r.children.length > 0;
+        addRow(r, r.pos, hasKids ? { open: isOpen(r), toggle: () => { bomOpenState.set(r.key, !isOpen(r)); renderBom(); } } : {});
+      });
+      summary = `${nf(t.lines)} líneas · ${nf(t.assemblies)} ${t.assemblies === 1 ? "subconjunto" : "subconjuntos"} · ${nf(t.pieces)} piezas${t.kg ? ` · ${fmtNum(t.kg, 2)} kg${t.incomplete ? " (sin contar las piezas sin volumen fiable)" : ""}` : ""}`;
+    }
     const unbuilt = assembly.tree.root.all.length - builtCadMeshes(model).size;
-    bomSummary.textContent = `${nf(t.lines)} líneas · ${nf(t.pieces)} piezas${t.kg ? ` · ${fmtNum(t.kg, 2)} kg${t.incomplete ? " (sin contar las piezas sin volumen fiable)" : ""}` : ""}${unbuilt > 0 ? ` · faltan ${nf(unbuilt)} piezas sin cargar (vista simplificada)` : ""}`;
-    return rows;
+    bomSummary.textContent = summary + (unbuilt > 0 ? ` · faltan ${nf(unbuilt)} piezas sin cargar (vista simplificada)` : "");
+    return data;
+  }
+  /** Una fila de la lista elige en el 3D la pieza o el subconjunto (con todas sus piezas); la lista sigue abierta. */
+  function selectBomRow(r) {
+    if (!assembly) return;
+    const node = bomRowNode(r);
+    selectNode(assembly.selected === node ? null : node, { reveal: false });
+    bomSelectedKey = assembly.selected ? r.key : null;
+    renderBom();
+  }
+  function bomText(sep) {
+    const data = currentBom();
+    return data.mode === "flat" ? bomToText(data.rows, { sep, withWeight: !!density() }) : bomTreeToText(data.rows, { sep, withWeight: !!density() });
   }
   function openBom() { if (!assembly || !model) return; syncMaterialUi(); bomBox.hidden = false; renderBom(); }
 
@@ -1846,6 +1963,7 @@ export function openCadViewerModal(options = {}) {
       case "hide-selected": q("sel-hide").click(); break;
       case "ghost-selected": q("sel-ghost").click(); break;
       case "solo-selected": q("sel-solo").click(); break;
+      case "up-selected": { const b = q("sel-up"); if (b && !b.hidden) b.click(); break; }
       case "show-all": showAllHidden(); break;
       case "undo": undoState(); break;
       case "measure": { const b = toolbar.querySelector('[data-mode="point-to-point"]'); if (b) b.click(); break; }
@@ -1988,6 +2106,7 @@ export function openCadViewerModal(options = {}) {
     sectionBox.hidden = !section.on;
     q("section-toggle").classList.toggle("is-active", section.on);
     q("section-toggle").setAttribute("aria-pressed", String(section.on));
+    refreshToolbarTabs();
     sectionBox.querySelectorAll("[data-axis]").forEach((b) => {
       const on = !section.vector && b.dataset.axis === section.axis;
       b.classList.toggle("is-active", on);
@@ -2166,9 +2285,10 @@ export function openCadViewerModal(options = {}) {
   /** Construye el árbol de piezas a partir del `root` del STEP; solo se enseña si hay al menos dos piezas. */
   function setupAssembly(result) {
     assembly = null;
-    const tree = buildAssemblyTree(result && result.root, { meshCount: ((result && result.meshes) || []).length, meshNames: ((result && result.meshes) || []).map((m) => m && m.name) });
+    const tree = buildAssemblyTree(result && result.root, { meshCount: ((result && result.meshes) || []).length, meshNames: ((result && result.meshes) || []).map((m) => m && m.name), info: result && result.info });
     const on = tree.partCount >= 2;
     root.querySelectorAll("[data-assembly]").forEach((b) => { b.hidden = !on; });
+    refreshToolbarTabs();
     root.querySelector('[data-tab="parts"]').hidden = !on;
     explodeSlider.value = "0"; explodeReadout.textContent = "0 %";
     ghostSlider.value = String(Math.round(GHOST_OPACITY * 100)); ghostReadout.textContent = `${ghostSlider.value} %`;
@@ -2177,7 +2297,7 @@ export function openCadViewerModal(options = {}) {
     if (tree.nodes.length <= 80) tree.nodes.forEach((n) => { if (n.kind === "assembly") expanded.add(n.id); });
     else tree.root.children.forEach((n) => { if (n.kind === "assembly") expanded.add(n.id); });
     const meshNode = new Map();
-    tree.nodes.forEach((n) => { if (n.kind === "part") n.meshes.forEach((m) => meshNode.set(m, n)); });
+    tree.nodes.forEach((n) => { n.meshes.forEach((m) => meshNode.set(m, n)); }); // v103: también la geometría propia de un subconjunto
     assembly = { tree, expanded, undo: [], meshNode, selected: null, highlight: null };
     partsSearch.value = "";
     showTab("parts"); // en un ensamblaje lo primero que se quiere es ver sus piezas
@@ -2216,8 +2336,11 @@ export function openCadViewerModal(options = {}) {
   /** La pieza (hoja del árbol) a la que pertenece un impacto del rayo. */
   function nodeOfHit(hit) {
     const part = model.parts[hit.object.userData.partIndex];
-    return (part && assembly.meshNode.get(cadMeshOfTriangle(part, hit.faceIndex))) || null;
+    const leaf = (part && assembly.meshNode.get(cadMeshOfTriangle(part, hit.faceIndex))) || null;
+    return leaf && pickLevel === "assembly" ? enclosingAssembly(leaf) || leaf : leaf; // v103: un clic elige la pieza o su subconjunto
   }
+  let pickLevel = (() => { try { return localStorage.getItem("chusy_cad_viewer_pick_level") === "assembly" ? "assembly" : "part"; } catch { return "part"; } })();
+  let bomSelectedKey = null;
 
   /** «🖱 Ocultar pieza con clic»: la pieza (hoja del árbol) que está bajo el puntero se oculta. */
   function clickHidePart(hit) {
@@ -2244,7 +2367,7 @@ export function openCadViewerModal(options = {}) {
       const node = hit && nodeOfHit(hit);
       if (!node) return;
       const r = stage.getBoundingClientRect();
-      tipBox.textContent = node.name;
+      tipBox.textContent = node.description ? `${node.name} — ${node.description}` : node.name;
       tipBox.style.left = `${Math.max(4, x - r.left + 14)}px`;
       tipBox.style.top = `${Math.max(4, y - r.top + 16)}px`;
       tipBox.hidden = false;
@@ -2254,7 +2377,8 @@ export function openCadViewerModal(options = {}) {
   function selectNode(node, { reveal = true } = {}) {
     if (!assembly) return;
     assembly.selected = node || null;
-    if (node && reveal) { for (let p = node.parent; p; p = p.parent) assembly.expanded.add(p.id); showTab("parts"); }
+    bomSelectedKey = null;
+    if (node && reveal) { for (let p = node.parent; p; p = p.parent) assembly.expanded.add(p.id); if (node.kind === "assembly") assembly.expanded.add(node.id); showTab("parts"); }
     refreshSelection();
     renderPartsTree();
     if (node && reveal) { const row = partsTree.querySelector(`[data-node-id="${node.id}"]`); if (row && row.scrollIntoView) row.scrollIntoView({ block: "nearest" }); }
@@ -2280,6 +2404,27 @@ export function openCadViewerModal(options = {}) {
     if (assembly.highlight) scene.add(assembly.highlight);
     const bb = cadMeshesBounds(model, new Set(node.all));
     q("selection-name").textContent = node.name;
+    const descEl = q("selection-desc");
+    descEl.textContent = node.description || "";
+    descEl.hidden = !node.description;
+    // v103: de qué subconjuntos cuelga (cada uno se puede elegir) y, si es un subconjunto, qué lleva dentro
+    const pathEl = q("selection-path"), anc = nodeAncestors(node);
+    pathEl.replaceChildren();
+    pathEl.hidden = !anc.length;
+    if (anc.length) {
+      pathEl.append("Dentro de: ");
+      anc.forEach((a, i) => {
+        if (i) pathEl.append(" › ");
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "cad-selection__crumb"; b.textContent = a.name; b.title = `Elegir «${a.name}»${a.description ? ` — ${a.description}` : ""}`;
+        b.addEventListener("click", () => selectNode(a, { reveal: true }));
+        pathEl.appendChild(b);
+      });
+    }
+    q("sel-up").hidden = !anc.length;
+    const countEl = q("selection-count"), cnt = node.kind === "part" ? null : nodeCounts(node);
+    countEl.hidden = !cnt || !cnt.parts;
+    if (cnt && cnt.parts) countEl.textContent = `Lleva ${nf(cnt.parts)} ${cnt.parts === 1 ? "pieza" : "piezas"}${cnt.assemblies ? ` y ${nf(cnt.assemblies)} ${cnt.assemblies === 1 ? "subconjunto" : "subconjuntos"}` : ""} (se ven en la pestaña «Piezas»).`;
     q("selection-dims").textContent = bb ? `${formatMm(bb.size[0])} × ${formatMm(bb.size[1])} × ${formatMm(bb.size[2])}` : "";
     const g = nodeGhost(node, model.ghost, builtCadMeshes(model));
     q("sel-ghost").textContent = g === "all" ? "Opaca" : "Transparente";
@@ -2350,6 +2495,7 @@ export function openCadViewerModal(options = {}) {
       const name = li.querySelector(".cad-part__name");
       name.textContent = n.name;
       if (n.kind !== "part") { const c = document.createElement("span"); c.className = "cad-part__count"; c.textContent = ` (${nf(n.all.filter((m) => built.has(m)).length)})`; name.appendChild(c); }
+      if (n.description) { const d = document.createElement("span"); d.className = "cad-part__desc"; d.textContent = n.description; name.appendChild(d); name.title = `${n.name} — ${n.description}`; } // v103
       const toggleOpen = () => { if (!hasKids) return; if (expanded.has(n.id)) expanded.delete(n.id); else expanded.add(n.id); renderPartsTree(); };
       caret.addEventListener("click", toggleOpen);
       name.addEventListener("click", () => { selectNode(assembly.selected === n ? null : n, { reveal: false }); }); // v101: el nombre elige (el triángulo ▸ despliega)
@@ -2416,6 +2562,7 @@ export function openCadViewerModal(options = {}) {
     partsTree.replaceChildren();
     root.querySelectorAll("[data-assembly]").forEach((b) => { b.hidden = true; });
     root.querySelector('[data-tab="parts"]').hidden = true;
+    refreshToolbarTabs();
     showTab("measures");
     refreshSectionUi();
     if (model) { disposeObject3D(model.group); model = null; }
@@ -2537,15 +2684,22 @@ export function openCadViewerModal(options = {}) {
   q("bom").addEventListener("click", openBom);
   q("bom-close").addEventListener("click", () => { bomBox.hidden = true; });
   bomVisible.addEventListener("change", renderBom);
+  bomModeSel.addEventListener("change", () => { bomMode = bomModeSel.value === "flat" ? "flat" : "levels"; lsSet("chusy_cad_viewer_bom_mode", bomMode); bomSelectedKey = null; renderBom(); });
+  // v103: botones por categorías, elegir pieza o subconjunto con el clic, y subir al subconjunto de la pieza elegida
+  tbTabs.forEach((t) => t.addEventListener("click", () => showToolbarTab(t.dataset.tbtab)));
+  tbFoldBtn.addEventListener("click", () => setToolbarFolded(!tbFolded));
+  refreshToolbarTabs();
+  const pickLevelSel = q("pick-level");
+  pickLevelSel.value = pickLevel;
+  pickLevelSel.addEventListener("change", () => { pickLevel = pickLevelSel.value === "assembly" ? "assembly" : "part"; lsSet("chusy_cad_viewer_pick_level", pickLevel); setHint(pickLevel === "assembly" ? "Ahora un clic elige el subconjunto al que pertenece la pieza." : "Ahora un clic elige la pieza."); });
+  q("sel-up").addEventListener("click", () => { const sel = assembly && assembly.selected; const anc = sel ? nodeAncestors(sel) : []; if (anc.length) selectNode(anc[anc.length - 1], { reveal: true }); });
   q("bom-copy").addEventListener("click", async () => {
-    const rows = currentBomRows();
-    const text = bomToText(rows, { sep: "\t", withWeight: !!density() });
+    const text = bomText("\t");
     try { await navigator.clipboard.writeText(text); showToast("Lista copiada: pégala en Excel."); } catch (e) { showToast("No se pudo copiar: usa «Descargar CSV».", "error"); }
   });
   q("bom-csv").addEventListener("click", () => {
-    const rows = currentBomRows();
-    const blob = new Blob(["\ufeff", bomToText(rows, { sep: ";", withWeight: !!density() })], { type: "text/csv;charset=utf-8" });
-    downloadBlob(blob, `${sourceName.replace(/\.[^.]+$/, "")}-lista-de-piezas.csv`);
+    const blob = new Blob(["\ufeff", bomText(";")], { type: "text/csv;charset=utf-8" });
+    downloadBlob(blob, `${sourceName.replace(/\.[^.]+$/, "")}-lista-de-materiales.csv`);
   });
   q("projection").addEventListener("click", () => { if (camera) { const kind = camera.isOrthographicCamera ? "persp" : "ortho"; writeProjection(kind); setProjection(kind); } });
   q("section-close").addEventListener("click", () => setSection({ on: false }));

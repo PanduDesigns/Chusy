@@ -143,8 +143,8 @@ if (THREE && occt) {
   eq("«solo las visibles» deja fuera las ocultas", bom.buildBomRows(tree, getInfo, { onlyVisible: true, isHidden: (m) => m === 3 || m === 0, density: 7.85 }).map((r) => r.name).includes("Placa; base"), false);
   const text = bom.bomToText(rows, { sep: ";", withWeight: true });
   const lines = text.split("\r\n");
-  check("CSV para Excel en español: cabecera, separador «;», decimales con coma y el nombre con «;» entre comillas", lines[0] === "Nº;Pieza;Cantidad;Largo (mm);Ancho (mm);Alto (mm);Volumen (cm³);Peso unitario (kg);Peso total (kg)" && lines.some((l) => l.includes('"Placa; base"')) && lines.includes("4;Tornillo M8;1;40,0;8,0;8,0;2,00;0,016;0,016") && lines.includes("5;Tornillo M8;2;30,0;8,0;8,0;1,50;0,012;0,024"), lines);
-  check("sin densidad, la lista no lleva columnas de peso", bom.bomToText(rows, { sep: "\t", withWeight: false }).split("\r\n")[0] === "Nº\tPieza\tCantidad\tLargo (mm)\tAncho (mm)\tAlto (mm)");
+  check("CSV para Excel en español: cabecera, separador «;», decimales con coma y el nombre con «;» entre comillas", lines[0] === "Nº;Pieza;Descripción;Cantidad;Largo (mm);Ancho (mm);Alto (mm);Volumen (cm³);Peso unitario (kg);Peso total (kg)" && lines.some((l) => l.includes('"Placa; base"')) && lines.includes("4;Tornillo M8;;1;40,0;8,0;8,0;2,00;0,016;0,016") && lines.includes("5;Tornillo M8;;2;30,0;8,0;8,0;1,50;0,012;0,024"), lines);
+  check("sin densidad, la lista no lleva columnas de peso", bom.bomToText(rows, { sep: "\t", withWeight: false }).split("\r\n")[0] === "Nº\tPieza\tDescripción\tCantidad\tLargo (mm)\tAncho (mm)\tAlto (mm)");
   eq("buildBomRows ignora las piezas sin información", bom.buildBomRows(tree, () => null).length, 0);
 }
 

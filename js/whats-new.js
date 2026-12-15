@@ -25,6 +25,19 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 104,
+    date: "2026-12-15",
+    title: "Visor 3D: subconjuntos que se pueden abrir y elegir, lista de materiales por niveles con descripción y botones por categorías",
+    items: [
+      "Los subconjuntos de un ensamblaje ya no son un bloque: en la pestaña «Piezas» y en la lista de materiales se abren y ves las piezas (y los subconjuntos) que los componen. Funciona también con las mallas que descarga la tablet.",
+      "En el 3D, al elegir una pieza se ve de qué subconjunto es («Dentro de: …») y con «⬆ Subconjunto» (o la tecla U) eliges el conjunto entero. En la pestaña «Conjunto» puedes hacer que un clic elija directamente el subconjunto.",
+      "Aparece la descripción de cada pieza y conjunto (la que viaja dentro del STEP) en la lista de piezas, en la ficha, en el buscador y en la lista de materiales.",
+      "«📋 Lista de materiales»: por niveles (cada subconjunto con sus piezas debajo, con su peso) o plana. Un clic en una fila la enseña en el 3D, que sigue visible a la izquierda.",
+      "Los botones del visor se agrupan en pestañas (Vista, Estilo, Medir, Conjunto, Herramientas) y se pueden plegar con ▴ para dejar más sitio al 3D.",
+      "Las mallas 3D ya calculadas se vuelven a calcular una vez (el administrador lo hace solo al entrar) para recoger los subconjuntos y las descripciones; mientras tanto esas piezas se abren leyendo el STEP, como siempre.",
+    ],
+  },
+  {
     id: 103,
     date: "2026-12-15",
     title: "Piezas 3D sin cierres en tablets: la malla se calcula una vez en un ordenador y la tablet solo la descarga",

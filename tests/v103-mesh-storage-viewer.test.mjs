@@ -239,12 +239,12 @@ if (THREE && occt) {
 {
   const read = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
   const linkVersions = [...read("index.html").matchAll(/href="css\/[^"]+\.css\?v=(\d+)"/g)].map((m) => Number(m[1]));
-  eq("index.html: los 15 <link> con el mismo ?v=103", [new Set(linkVersions).size, linkVersions.length, linkVersions[0]], [1, 15, 103]);
-  eq("package.json y package-lock.json: 103.0.0", [JSON.parse(read("package.json")).version, JSON.parse(read("package-lock.json")).version], ["103.0.0", "103.0.0"]);
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 103; la entrega actual la fija el último test de versión)", [new Set(linkVersions).size, linkVersions.length, linkVersions[0] >= 103], [1, 15, true]);
+  check("package.json y package-lock.json: versión ≥ 103 y la misma", parseInt(JSON.parse(read("package.json")).version, 10) >= 103 && JSON.parse(read("package.json")).version === JSON.parse(read("package-lock.json")).version);
   const { RELEASES } = await import("../js/whats-new.js");
   const r = RELEASES.find((x) => x.id === 103);
   const t = JSON.stringify(r || {}).toLowerCase();
-  check("Novedades: la 103 es la más reciente y habla de tablets, malla, Drive, administrador y «calidad alta»", !!r && RELEASES[0] === r && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && ["tablet", "malla", "drive", "administrador", "calidad alta"].every((w) => t.includes(w)), t.slice(0, 120));
+  check("Novedades: la 103 existe y habla de tablets, malla, Drive, administrador y «calidad alta»", !!r && RELEASES.indexOf(r) >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && ["tablet", "malla", "drive", "administrador", "calidad alta"].every((w) => t.includes(w)), t.slice(0, 120));
   const readme = read("README.md");
   check("README: sección 3.37, historial v102 → v103, módulos y límites", /### 3\.37 [^\n]*\(v103\)/.test(readme) && /v102 → v103 \(Chusy-103\.zip\)/.test(readme) && ["cad-mesh-file.js", "cad-mesh-sweep.js", "cad-mesh-service.js", "Mallas 3D", "No se ha probado en un navegador"].every((w) => readme.includes(w)));
   check("css: estilos del indicador y de la sección del panel", /\.mesh-chip/.test(read("css/14-drive-ids.css")) && /\.ds-mesh/.test(read("css/14-drive-ids.css")));
