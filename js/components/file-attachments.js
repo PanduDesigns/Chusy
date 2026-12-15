@@ -40,6 +40,7 @@ import { makeThumbnailBlob } from "../drive-thumbs.js";
 import { openFilePreview, downloadAttachment } from "./file-preview.js";
 import { isCadFileName } from "../cad-viewer.js";
 import { openCadViewerModal, closeCadViewerModal } from "./cad-viewer-modal.js";
+import { announceStepUploaded } from "../mesh-events.js";
 import { createStepAutoFlow } from "./step-auto-flow.js"; // v98: la conversión a STP de un .ipt/.iam es la misma en todos los sitios de subida
 
 const MAX_PARALLEL = 2;
@@ -294,6 +295,7 @@ export function createFileAttachments({
       });
       sessionUploaded.set(att.id, att);
       addAttachment(att);
+      announceStepUploaded({ file: u.file, driveId, name: out.name, size: out.size }); // v103: un ordenador calcula la malla del STEP para las tablets (cad-mesh-service.js)
       removeUpload(u);
     } catch (e) {
       if (isAbortError(e) || u.canceled) {

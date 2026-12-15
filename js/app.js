@@ -26,6 +26,7 @@ import { openWhatsNewModal } from "./components/whats-new-modal.js";
 import { subscribeToQuickCreateConfig } from "./data/quick-create.js";
 import { subscribeToDriveConfig } from "./data/drive-config.js"; // v68: archivos en Google Drive
 import { setDriveConfig, resetDriveService, driveService } from "./drive-service.js";
+import { startMeshService, stopMeshService } from "./mesh-service.js";
 import { subscribeToTrash, trashProject, restoreTrashItem, purgeTrashItems, purgeExpiredTrash } from "./data/trash.js";
 import { offerUndoForTrash, trashRestoreMessage, trashFailureMessage } from "./components/undo-toast.js";
 import {
@@ -487,6 +488,7 @@ function cleanup() {
   unsubProjects = unsubArchivedProjects = unsubTrash = unsubUsers = unsubMyTasks = unsubTags = unsubCurrentProject = unsubNotifications = unsubQuickCreateConfig = unsubDriveConfig = unsubWorkCalendar = unsubOrdersAccess = unsubOrdersPending = unsubPartsViewerAccess = unsubCadParts = null; cadPartsEntries = [];
   ordersAllowed = [...DEFAULT_ORDERS_GROUPS]; ordersViewState = emptyOrdersState(); ordersPendingTasks = []; ordersPendingSubscribed = false; // v86
   partsViewerAllowed = [...DEFAULT_PARTS_VIEWER_GROUPS]; partsViewerState = emptyPartsState(); // v90
+  stopMeshService(); // v103: ni cálculos de mallas ni escucha de subidas de la cuenta que sale
   resetDriveService(); // v68: fuera el permiso de Drive y las miniaturas de la cuenta que sale
   resetWorkCalendar(); // v78: y el calendario laboral de la cuenta que sale
   projects = []; rawProjects = []; prevActiveProjectIds = null; projectsLoaded = false; archivedProjects = []; archivedProjectsLoaded = false; trashItems = null; teamMembers = []; myTasks = []; myTasksLoaded = false; tagsRegistry = []; notifications = [];
@@ -586,6 +588,8 @@ function bootstrap() {
   // Solo se vuelca al servicio; no hace falta repintar nada.
   if (unsubDriveConfig) unsubDriveConfig();
   unsubDriveConfig = subscribeToDriveConfig((cfg) => setDriveConfig(cfg));
+  // v103: mallas 3D precalculadas para las tablets (3.37). Quien suba un STEP desde un ordenador calcula su malla, y el administrador repasa lo ya subido al entrar.
+  startMeshService({ isAdmin: currentUser.role === "admin" });
 
   // v78: festivos y ausencias (meta/workCalendar). Una sola escucha para toda la
   // sesión (la ventana de gestión reutiliza esta misma por el store). Repinta

@@ -53,10 +53,12 @@ import {
   buildDriveAttachment,
   driveQueryString,
   TEST_FOLDER_PATH,
+  MESH_FOLDER_PATH,
   DRIVE_ROOTS,
   codedFolderName,
 } from "./drive-files.js";
 import { hasCodePrefix, legacyCodeOf } from "./project-codes.js";
+import { MESH_FILE_VERSION, MESH_FILE_ROLE, meshFileNameFor } from "./cad-mesh-file.js";
 
 const NETWORK_MESSAGE = "No se pudo conectar con Google Drive. Comprueba tu conexión e inténtalo de nuevo.";
 const GATEWAY_UNREACHABLE_MESSAGE =
@@ -712,7 +714,7 @@ export function createDriveStorage({
    * como `driveFolderId`.
    */
   async function uploadFile(file, opts = {}) {
-    const { taskId = "", uid = "", role = "file", name, onProgress, signal, chunkBytes = CHUNK_BYTES, forceResumable = false, allowFallback = true, folderPath = null, code = "" } = opts;
+    const { taskId = "", uid = "", role = "file", name, onProgress, signal, chunkBytes = CHUNK_BYTES, forceResumable = false, allowFallback = true, folderPath = null, code = "", appProps = null } = opts;
     if (!isEnabled()) throw new DriveError("disabled", "El almacenamiento de archivos no está activado.");
     const size = Number(file && file.size) || 0;
     if (size <= 0) throw new DriveError("empty", "El archivo está vacío.");
@@ -731,7 +733,7 @@ export function createDriveStorage({
       mimeType: mime,
       parents: [parentId],
       description: code ? `Subido desde Chusy · ID ${code}` : "Subido desde Chusy",
-      appProperties: { chusy: "1", role, ...(taskId ? { task: String(taskId) } : {}), ...(uid ? { by: String(uid) } : {}), ...(code ? { code: String(code) } : {}) },
+      appProperties: { chusy: "1", role, ...(taskId ? { task: String(taskId) } : {}), ...(uid ? { by: String(uid) } : {}), ...(code ? { code: String(code) } : {}), ...(appProps || {}) }, // v103: `appProps` = datos extra (la malla anota de qué STEP es)
     };
     let result;
     try {
@@ -755,6 +757,75 @@ export function createDriveStorage({
     if (!result || !result.id) throw new DriveError("bad_upload_response", "Google Drive no devolvió el identificador del archivo.");
     report(size);
     return { driveId: result.id, name: result.name || fileName, mimeType: mime, size, folderId: codeFolderId || null };
+  }
+
+  // -------------------------------------------------------------------------
+  // v103 · Mallas 3D precalculadas (cad-mesh-file.js). Solo Drive: ni una lectura de Firestore.
+  // -------------------------------------------------------------------------
+
+  /**
+   * Todas las páginas de una búsqueda de Drive. `complete` = false si se cortó (demasiadas páginas): quien limpia cosas con el resultado debe comprobarlo.
+   * Con el permiso `drive.file` Drive solo enseña lo que ha creado Chusy.
+   */
+  async function listDriveFiles({ q, fields = "id,name,size,mimeType,appProperties,createdTime", orderBy = "", pageSize = 1000, maxPages = 200, signal } = {}) {
+    const files = [];
+    let pageToken = "";
+    for (let page = 0; page < maxPages; page++) {
+      if (signal && signal.aborted) throw abortError();
+      const params = new URLSearchParams({ q, fields: `nextPageToken,files(${fields})`, pageSize: String(pageSize) });
+      if (orderBy) params.set("orderBy", orderBy);
+      if (pageToken) params.set("pageToken", pageToken);
+      const res = await driveFetch(`${DRIVE_API}/files?${params.toString()}`, { signal });
+      if (!res.ok) throw await driveHttpError(res);
+      const data = parseJson(await res.text()) || {};
+      if (Array.isArray(data.files)) files.push(...data.files);
+      if (!data.nextPageToken) return { files, complete: true };
+      pageToken = String(data.nextPageToken);
+    }
+    return { files, complete: false };
+  }
+
+  /** Todos los archivos que ha subido Chusy y no están en la papelera de Drive (STEP, miniaturas, mallas…): el barrido de mallas los clasifica. */
+  function listChusyFiles({ signal } = {}) {
+    return listDriveFiles({ q: "appProperties has { key='chusy' and value='1' } and trashed = false", signal });
+  }
+
+  /** Las mallas que hay de un STEP (la más reciente primero). */
+  async function findMeshes(srcId, { signal } = {}) {
+    if (!srcId) return [];
+    const q = [
+      `appProperties has { key='role' and value='${MESH_FILE_ROLE}' }`,
+      `appProperties has { key='src' and value=${driveQueryString(srcId)} }`,
+      "trashed = false",
+    ].join(" and ");
+    const { files } = await listDriveFiles({ q, orderBy: "createdTime desc", pageSize: 10, maxPages: 1, signal });
+    return files;
+  }
+
+  /** La malla vigente de un STEP (formato actual) o `null`. */
+  async function findMesh(srcId, opts) {
+    const found = await findMeshes(srcId, opts);
+    return found.find((f) => f.appProperties && String(f.appProperties.mv) === String(MESH_FILE_VERSION)) || null;
+  }
+
+  /** Sube la malla de un STEP a la carpeta «Mallas 3D». `blob` = lo que devuelve packMeshFile envuelto en un Blob. */
+  function uploadMesh(blob, { srcId, srcName = "", srcSize = 0, uid = "", signal, onProgress } = {}) {
+    if (!srcId) throw new DriveError("bad_request", "Falta el STEP al que pertenece la malla.");
+    return uploadFile(blob, {
+      role: MESH_FILE_ROLE,
+      name: meshFileNameFor(srcName),
+      uid,
+      signal,
+      onProgress,
+      folderPath: MESH_FOLDER_PATH,
+      appProps: { src: String(srcId), srcSize: String(Number(srcSize) || 0), mv: String(MESH_FILE_VERSION) },
+    });
+  }
+
+  /** Baja una malla (el archivo `{ id, size }` que devuelve findMesh) como ArrayBuffer. */
+  async function downloadMesh(meshFile, { onProgress, signal } = {}) {
+    const blob = await downloadBlob({ driveId: meshFile.id, size: Number(meshFile.size) || 0 }, { type: "application/octet-stream", onProgress, signal });
+    return blob.arrayBuffer();
   }
 
   // -------------------------------------------------------------------------
@@ -1019,6 +1090,11 @@ export function createDriveStorage({
     resetToken,
     reset,
     uploadFile,
+    listChusyFiles,
+    findMeshes,
+    findMesh,
+    uploadMesh,
+    downloadMesh,
     ensureFolderPath,
     renameCodeFolder,
     moveCodeFolderToProjects,

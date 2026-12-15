@@ -26,6 +26,7 @@ import { formatBytes } from "../drive-files.js";
 import { isAbortError } from "../drive-storage.js";
 import { loadCadEngine, loadCadThree, CAD_MAX_FILE_BYTES, tessellationFor, tessellationParams, isMemoryConstrainedDevice, coarserTessellation, CAD_TESSELLATION_LADDER } from "../cad-engine.js";
 import { markReading, clearReading, interruptedReading, readingId } from "../cad-crash-guard.js";
+import { unpackMeshFile, meshFileToOcctResult } from "../cad-mesh-file.js";
 import { parseStepAsync } from "../cad-parse.js";
 import { createIdbStore, readCadCache, writeCadCache, cadCacheKey } from "../cad-cache.js";
 import {
@@ -514,6 +515,36 @@ export function openCadViewerModal(options = {}) {
   }
   const finishReading = () => { if (readingStore) clearReading(readingStore); };
 
+  /**
+   * v103: la malla precalculada de un STEP de Drive (js/cad-mesh-file.js, la deja un ordenador o el barrido del administrador). Devuelve
+   * `{ result, tess, srcSize }` o `null` si no hay (piezas locales, sin Drive, aún sin calcular) o algo falla: entonces se lee el STEP como siempre.
+   * Mientras se abre se deja la marca anti-cierre con `tess: "mesh"`: si la página muere aquí, la próxima vez no se vuelve a intentar con esta malla.
+   */
+  async function loadPrebuiltMesh({ name, size, meta }) {
+    if (!storage || typeof storage.findMesh !== "function" || typeof storage.downloadMesh !== "function" || !meta || !meta.id) return null;
+    const signal = abort ? abort.signal : undefined;
+    try {
+      showStatus("Buscando la malla precalculada…");
+      const found = await storage.findMesh(meta.id, { signal });
+      if (closed || !found) return null;
+      if (readingStore && readingKey) markReading(readingStore, readingKey, "mesh");
+      const bytes = await storage.downloadMesh(found, {
+        signal,
+        onProgress: ({ loaded, total }) => { if (!closed && !model) showStatus(`Descargando la malla de «${name}»… ${formatBytes(loaded)}${total ? ` de ${formatBytes(total)}` : ""}`, total ? Math.min(1, loaded / total) : null); },
+      });
+      if (closed) return null;
+      showStatus("Preparando la malla…");
+      const decoded = await unpackMeshFile(bytes);
+      if (closed) return null;
+      return { result: meshFileToOcctResult(decoded), tess: decoded.meta.tess, srcSize: decoded.meta.srcSize };
+    } catch (e) {
+      if (closed || isAbortError(e)) throw e;
+      console.warn("cad-viewer: la malla precalculada no está disponible; se lee el STEP:", e);
+      finishReading();
+      return null;
+    }
+  }
+
   async function loadBuffer(getBuffer, name, size, meta = {}, { forceTess = null } = {}) {
     if (closed) return;
     disposeScene();
@@ -530,22 +561,38 @@ export function openCadViewerModal(options = {}) {
       const keyFor = (t, bytes) => cadCacheKey({ id: meta.id || "", name, size: size || bytes, lastModified: meta.lastModified || 0, tess: t });
       // v102 · ¿murió la lectura anterior de ESTA pieza (la pestaña se cerró por falta de memoria)? Entonces ahora, un teselado más grueso.
       readingKey = readingId(name, size);
-      let minTess = null, crashNote = null;
+      let minTess = null, crashNote = null, deadFatal = false;
       const dead = readingStore ? interruptedReading(readingStore, readingKey) : null;
+      const deadMesh = !!dead && dead.tess === "mesh"; // v103: lo que murió fue abrir la malla precalculada (no leer el STEP)
       if (dead) {
         clearReading(readingStore);
         minTess = coarserTessellation(dead.tess);
-        if (!minTess) {
-          showError(`«${name}» se quedó sin memoria al abrirla incluso con la malla más simplificada, y la página se recargó. Ábrela desde un ordenador, o cierra otras pestañas y aplicaciones e inténtalo de nuevo.`, { download: !!attachment && !localStepFile });
-          return;
-        }
-        crashNote = `La lectura anterior de esta pieza se interrumpió (memoria del dispositivo): se ha abierto con una malla más simplificada (${dead.tess} → ${minTess}). Las medidas siguen siendo exactas.`;
+        // v103: ya no se corta aquí. Sin otra malla más fina que probar, solo vale una malla precalculada que aún no se haya intentado (más abajo se avisa si no la hay).
+        if (!minTess) deadFatal = true;
+        else crashNote = `La lectura anterior de esta pieza se interrumpió (memoria del dispositivo): se ha abierto con una malla más simplificada (${dead.tess} → ${minTess}). Las medidas siguen siendo exactas.`;
       }
       let tess = forceTess || (size ? tessellationFor(size, { constrained }) : null);
       if (tess && minTess) tess = coarserOf(tess, minTess);
       let key = tess && size ? keyFor(tess, size) : null;
-      let result = key && cacheStore ? await readCadCache(key, cacheStore) : null;
+      let result = !deadFatal && key && cacheStore ? await readCadCache(key, cacheStore) : null;
       if (closed) return;
+      // v103 · malla precalculada (cad-mesh-file.js): un ordenador ya leyó este STEP y dejó la malla en Drive, así que aquí no hace falta ni bajar el STEP ni
+      // leerlo con OpenCascade (lo que tumbaba la pestaña en una tablet). «Calidad alta» (forceTess) sí lee el STEP, y una pieza cuya malla ya mató la página no se repite.
+      let fromMesh = false;
+      if (!result && !forceTess && !deadMesh) {
+        const pre = await loadPrebuiltMesh({ name, size, meta });
+        if (closed) return;
+        if (pre) {
+          result = pre.result; tess = pre.tess; crashNote = null; fromMesh = true;
+          key = keyFor(tess, size || pre.srcSize || 1);
+        }
+      }
+      if (!result && deadFatal) {
+        showError(deadMesh
+          ? `«${name}» se quedó sin memoria al abrirla y la página se recargó. Ábrela desde un ordenador, o cierra otras pestañas y aplicaciones e inténtalo de nuevo.`
+          : `«${name}» se quedó sin memoria al abrirla incluso con la malla más simplificada, y la página se recargó. Ábrela desde un ordenador, o cierra otras pestañas y aplicaciones e inténtalo de nuevo.`, { download: !!attachment && !localStepFile });
+        return;
+      }
       let buffer = null;
       const bufferPromise = result ? null : Promise.resolve(getBuffer()).then((b) => { buffer = b; return b; }); // se baja mientras carga el motor 3D
       const eng = await enginePromise;
@@ -561,17 +608,18 @@ export function openCadViewerModal(options = {}) {
         key = keyFor(tess, bytes);
         if (!size && cacheStore) { result = await readCadCache(key, cacheStore); if (closed) return; } // tamaño desconocido: segunda oportunidad con el real
       }
-      const fromCache = !!result;
+      const fromCache = !!result && !fromMesh;
       if (fromCache) showStatus("Abriendo la pieza guardada en este navegador…");
+      else if (fromMesh) showStatus("Abriendo la malla precalculada…");
       else {
         result = await readStep(buffer, tess, buffer.byteLength !== undefined ? buffer.byteLength : size);
         if (constrained && !closed) buffer = null; // v102: en una tablet no se retiene el archivo leído (si hace falta «Calidad alta» se vuelve a pedir)
       }
       if (closed) return;
-      await buildSceneAsync(eng, result, { tess, fromCache, crashNote });
+      await buildSceneAsync(eng, result, { tess, fromCache, crashNote, fromMesh });
       if (closed) return;
       setMessage(null);
-      if (!fromCache && cacheStore) writeCadCache(key, result, cacheStore); // sin esperar: no retrasa lo que ya se ve
+      if (!fromCache && cacheStore && key) writeCadCache(key, result, cacheStore); // sin esperar: no retrasa lo que ya se ve (v103: la malla precalculada también se guarda en este navegador)
     } catch (e) {
       if (closed || isAbortError(e)) return;
       console.error("cad-viewer:", e);
@@ -598,7 +646,7 @@ export function openCadViewerModal(options = {}) {
   }
 
   // --- Escena --------------------------------------------------------------
-  async function buildSceneAsync(eng, result, { tess, fromCache, crashNote = null }) {
+  async function buildSceneAsync(eng, result, { tess, fromCache, crashNote = null, fromMesh = false }) {
     const { THREE, OrbitControls } = eng;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true }); // (stencil: las tapas de la sección, v101)
@@ -627,7 +675,7 @@ export function openCadViewerModal(options = {}) {
     });
     if (closed) { disposeObject3D(built.group); const e = new Error("Cancelado"); e.name = "AbortError"; throw e; }
     model = built;
-    buildInfo = { result, summaries, plan, tess, fromCache, allShown: !plan.simplified, crashNote };
+    buildInfo = { result, summaries, plan, tess, fromCache, fromMesh, allShown: !plan.simplified, crashNote };
     scene.add(model.group);
     raycaster = new THREE.Raycaster();
     scratch.vec = new THREE.Vector3();

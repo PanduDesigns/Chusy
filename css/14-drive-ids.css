@@ -130,3 +130,17 @@ button.id-chip:hover { border-color: var(--color-signal-dim); color: var(--color
   letter-spacing: 0;
 }
 .props-id { display: flex; align-items: center; gap: 10px; }
+
+/* ---------------------------------------------------------------------------------------------------------------------------------------
+   Mallas 3D precalculadas (v103): el indicador de lo que está calculando este ordenador (components/mesh-progress-chip.js) y la sección del
+   panel «Archivos en Google Drive» (components/drive-storage-modal.js). Abajo en el centro: ni el menú lateral ni los avisos (abajo a la derecha, 200).
+   --------------------------------------------------------------------------------------------------------------------------------------- */
+.mesh-chip { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 190; display: flex; align-items: center; gap: 12px; max-width: min(560px, calc(100vw - 32px)); padding: 8px 8px 8px 14px; border: 1px solid var(--color-line); border-radius: var(--radius-sm); background: var(--color-void-raised); color: var(--color-text-hi); font-size: 12.5px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); }
+.mesh-chip[hidden] { display: none; }
+.mesh-chip__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mesh-chip__stop { flex: none; border: 1px solid var(--color-line); border-radius: var(--radius-sm); background: transparent; color: var(--color-text-lo); font: inherit; padding: 3px 10px; cursor: pointer; }
+.mesh-chip__stop:hover { color: var(--color-text-hi); border-color: var(--color-text-lo); }
+.ds-mesh { border: 1px solid var(--color-line); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--color-void-raised); display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.ds-mesh__title { font-weight: 600; color: var(--color-text-hi); }
+.ds-mesh__status { color: var(--color-text-lo); font-size: 12.5px; min-height: 1.3em; }
+.ds-mesh__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

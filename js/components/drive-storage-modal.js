@@ -15,6 +15,9 @@ import { saveDriveConfig } from "../data/drive-config.js";
 import { getDriveConfig, createDriveStorageFor } from "../drive-service.js";
 import { normalizeGatewayUrl, DEFAULT_MAX_FILE_MB, MIN_MAX_FILE_MB, MAX_MAX_FILE_MB } from "../drive-files.js";
 import { firebaseConfig } from "../firebase-config.js";
+import { getMeshService } from "../mesh-service.js";
+import { summaryText } from "../cad-mesh-sweep.js";
+import { meshChipText } from "./mesh-progress-chip.js";
 
 // Relativas a la PÁGINA (como el resto de rutas `assets/...` de la app), no al
 // módulo: con `import.meta.url` Vite, al compilar, convertiría estos archivos
@@ -80,6 +83,21 @@ export function openDriveStorageModal({ currentUser }) {
             <input type="checkbox" id="ds-enabled" ${current.enabled ? "checked" : ""} style="accent-color:var(--color-signal);width:16px;height:16px;">
             Permitir subir archivos a las tareas
           </label>
+
+          <div class="ds-mesh">
+            <div class="ds-mesh__title">Mallas 3D para las tablets</div>
+            <p class="field__hint" style="margin:0;">Una tablet no tiene memoria para leer un ensamblaje grande y la página se cierra sola. Por eso, cada STEP lleva en Drive una <b>malla ya calculada</b> (carpeta «Mallas 3D») que la tablet descarga sin leer el STEP. Se calcula sola al subir un STEP desde un ordenador, y aquí se repasa lo que ya estaba subido: tarda según cuántos haya, y solo trabaja un ordenador (nunca una tablet).</p>
+            <div class="ds-mesh__status" id="ds-mesh-status" aria-live="polite"></div>
+            <div class="ds-mesh__row">
+              <button class="btn btn--ghost btn--sm" id="ds-mesh-run">Revisar y calcular ahora</button>
+              <button class="btn btn--ghost btn--sm" id="ds-mesh-retry" hidden>Reintentar las que fallaron</button>
+              <button class="btn btn--ghost btn--sm" id="ds-mesh-stop" hidden>Detener</button>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" id="ds-mesh-auto" style="accent-color:var(--color-signal);width:16px;height:16px;">
+              Revisarlo solo cada vez que entre un administrador a Chusy desde este navegador
+            </label>
+          </div>
 
           <div style="display:flex;flex-wrap:wrap;gap:8px;">
             <button class="btn btn--primary" id="ds-save">Guardar</button>
@@ -196,8 +214,34 @@ export function openDriveStorageModal({ currentUser }) {
     }
   });
 
+  // v103 · Mallas 3D para las tablets: el estado del servicio (cad-mesh-service.js) en vivo, y sus botones.
+  const mesh = getMeshService();
+  const meshStatus = overlay.querySelector("#ds-mesh-status");
+  const meshRun = overlay.querySelector("#ds-mesh-run");
+  const meshRetry = overlay.querySelector("#ds-mesh-retry");
+  const meshStop = overlay.querySelector("#ds-mesh-stop");
+  const meshAuto = overlay.querySelector("#ds-mesh-auto");
+  function paintMesh(st) {
+    meshAuto.checked = st.auto;
+    meshRun.disabled = st.busy || !st.available;
+    meshStop.hidden = !st.busy;
+    meshRetry.hidden = st.busy || !st.failures;
+    meshRetry.textContent = `Reintentar las que fallaron (${st.failures})`;
+    if (st.busy) meshStatus.textContent = meshChipText(st);
+    else if (!st.available) meshStatus.textContent = "Desde este dispositivo no se calculan mallas: hace falta un ordenador con el almacenamiento de Drive activado.";
+    else if (st.last) meshStatus.textContent = summaryText(st.last);
+    else meshStatus.textContent = "";
+  }
+  const offMesh = mesh.subscribe(paintMesh);
+  paintMesh(mesh.getState());
+  meshRun.addEventListener("click", () => { mesh.sweep({ manual: true }).then((r) => { if (r && r.skipped === "otra_pestana") showToast("Otra pestaña de este navegador ya está calculando las mallas."); }); });
+  meshRetry.addEventListener("click", () => { mesh.sweep({ manual: true, retryFailed: true }); });
+  meshStop.addEventListener("click", () => mesh.stop());
+  meshAuto.addEventListener("change", () => mesh.setAuto(meshAuto.checked));
+
   function close() {
     document.removeEventListener("keydown", onKeydown);
+    offMesh();
     overlay.remove();
   }
   function onKeydown(e) { if (e.key === "Escape") close(); }

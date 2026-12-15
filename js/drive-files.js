@@ -144,6 +144,9 @@ export const PERSONAL_FOLDER_NAME = "Tareas personales";
 /** Carpeta de «Probar conexión»: los archivos de prueba no ensucian las carpetas de proyectos. */
 export const TEST_FOLDER_PATH = [{ key: "test", name: "Pruebas de conexión" }];
 
+/** v103: carpeta de las mallas 3D precalculadas (cad-mesh-file.js): una sola, aparte de las de proyectos, para que no ensucien lo que la gente ve en Drive. */
+export const MESH_FOLDER_PATH = [{ key: "mesh", name: "Mallas 3D" }];
+
 /** Nombre de carpeta seguro: sin separadores de ruta ni caracteres de control, máx. 100 letras. */
 export function sanitizeFolderName(name, fallback = "Sin nombre") {
   const s = String(name ?? "")

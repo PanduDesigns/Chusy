@@ -15,6 +15,7 @@
 // ============================================================================
 import { el, escapeHtml, showToast, uid } from "../utils.js";
 import { formatBytes, buildDriveAttachment } from "../drive-files.js";
+import { announceStepUploaded } from "../mesh-events.js";
 import { isAbortError } from "../drive-storage.js";
 import { partitionUploadBatch } from "../cad-viewer.js";
 import { createStepAutoFlow } from "./step-auto-flow.js";
@@ -169,6 +170,7 @@ export function openPartsUploadModal({ storage, currentUser, projects = [], onSa
           taskId: "", uid: currentUser && currentUser.uid, folderPath, code, signal: it.controller.signal,
           onProgress: ({ loaded }) => { it.loaded = loaded; renderFiles(); },
         });
+        announceStepUploaded({ file: it.file, driveId: out.driveId, name: out.name, size: out.size }); // v103: la malla para las tablets (cad-mesh-service.js)
         uploaded.push({ it, att: buildDriveAttachment({
           id: uid(), name: out.name, driveId: out.driveId, mimeType: out.mimeType, size: out.size,
           uploadedBy: currentUser && currentUser.uid, uploadedByName: currentUser && currentUser.name, uploadedAt: new Date().toISOString(),

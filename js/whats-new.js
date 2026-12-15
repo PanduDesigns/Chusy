@@ -25,6 +25,17 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 103,
+    date: "2026-12-15",
+    title: "Piezas 3D sin cierres en tablets: la malla se calcula una vez en un ordenador y la tablet solo la descarga",
+    items: [
+      "Tablets e iPads: los ensamblajes grandes ya no cierran la página. Cada STEP lleva ahora una malla ya calculada (se guarda en Drive, en la carpeta «Mallas 3D») y la tablet la descarga y la dibuja sin leer el STEP, que es lo que agotaba la memoria.",
+      "También en el ordenador la pieza se abre antes: se baja menos y no hay que leer el STEP cada vez. «Calidad alta» sigue leyendo el STEP completo, con todo el detalle.",
+      "Al subir un STEP desde un ordenador, su malla se calcula sola en segundo plano (abajo aparece un aviso mientras tanto, con un botón para detenerlo).",
+      "Administración: al entrar, el administrador revisa los STEP que ya estaban subidos y calcula la malla de los que no la tienen (también a mano, en «Archivos en Google Drive» → «Mallas 3D para las tablets»). Mientras no esté calculada, esa pieza se abre como hasta ahora.",
+    ],
+  },
+  {
     id: 102,
     date: "2026-12-11",
     title: "Visor 3D en tablets sin cierres, lista de piezas, captura, notas en el 3D, atajos, peso estimado y sombreado opcional",

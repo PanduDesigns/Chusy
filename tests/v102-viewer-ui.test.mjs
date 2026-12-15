@@ -311,12 +311,12 @@ if (THREE && occt) {
 {
   const idx = read("index.html");
   const linkVersions = [...idx.matchAll(/css\/[\w-]+\.css\?v=(\d+)/g)].map((x) => Number(x[1]));
-  eq("index.html: los 15 <link> con el mismo ?v=102", [new Set(linkVersions).size, linkVersions.length, linkVersions[0]], [1, 15, 102]);
-  eq("package.json y package-lock.json: 102.0.0", [JSON.parse(read("package.json")).version, JSON.parse(read("package-lock.json")).version], ["102.0.0", "102.0.0"]);
+  eq("index.html: los 15 <link> con el mismo ?v=N (≥ 102; la entrega actual la fija el último test de versión)", [new Set(linkVersions).size, linkVersions.length, linkVersions[0] >= 102], [1, 15, true]);
+  check("package.json y package-lock.json: versión ≥ 102 y la misma", parseInt(JSON.parse(read("package.json")).version, 10) >= 102 && JSON.parse(read("package.json")).version === JSON.parse(read("package-lock.json")).version);
   const { RELEASES } = await import("../js/whats-new.js");
   const r = RELEASES.find((x) => x.id === 102);
   const t = JSON.stringify(r || {}).toLowerCase();
-  check("Novedades: la 102 es la más reciente y habla de tablets, lista de piezas, captura, notas, atajos, sombreado y peso", !!r && RELEASES[0] === r && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && ["tablet", "lista de piezas", "captura", "nota", "atajo", "sombreado", "peso"].every((w) => t.includes(w)) && r.items.every((x) => x.length > 20), t.length);
+  check("Novedades: la 102 existe y habla de tablets, lista de piezas, captura, notas, atajos, sombreado y peso", !!r && RELEASES[0].id >= 102 && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && ["tablet", "lista de piezas", "captura", "nota", "atajo", "sombreado", "peso"].every((w) => t.includes(w)) && r.items.every((x) => x.length > 20), t.length);
   const rules = read("firestore.rules");
   const block = rules.slice(rules.indexOf("match /cadNotes/{noteId}"), rules.indexOf("match /cadNotes/{noteId}") + 1400);
   check("firestore.rules: colección cadNotes (leer: cuenta activa; crear: autora = quien escribe con texto ≤ 2000 y punto de 3 números; resolver: cualquiera solo esos campos; editar/borrar: autora o admin)", /allow read: if isActiveUser\(\)/.test(block) && /authorId == request\.auth\.uid/.test(block) && /text\.size\(\) <= 2000/.test(block) && /point\.size\(\) == 3/.test(block) && /hasOnly\(\['resolved', 'resolvedBy', 'resolvedByName', 'resolvedAt'\]\)/.test(block) && /allow delete: if isActiveUser\(\) && \(resource\.data\.authorId == request\.auth\.uid \|\| isAdmin\(\)\)/.test(block));
