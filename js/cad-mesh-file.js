@@ -130,7 +130,232 @@ export function meshFileToOcctResult(decoded) {
   return workerMeshesToOcctResult(decoded.meshes, decoded.root, decoded.info || null);
 }
 
-// ---------------------------------------------------------------------------------------------- gzip (si el navegador lo sabe)
+// ---------------------------------------------------------------------------------------------- gunzip puro en JS (navegadores sin DecompressionStream, p. ej. iPadOS < 16.4)
+
+const CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+const LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+const LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+const DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+const DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+
+const FIXED_LIT = (() => {
+  const l = new Uint8Array(288);
+  l.fill(8, 0, 144);
+  l.fill(9, 144, 256);
+  l.fill(7, 256, 280);
+  l.fill(8, 280, 288);
+  return l;
+})();
+const FIXED_DIST = new Uint8Array(32).fill(5);
+
+function buildHuff(lengths) {
+  const maxBits = 15;
+  const count = new Uint16Array(maxBits + 1);
+  let maxLen = 0;
+  for (let i = 0; i < lengths.length; i++) {
+    const len = lengths[i];
+    if (len > 0) {
+      if (len > maxBits) throw new Error("huff_bits");
+      count[len]++;
+      if (len > maxLen) maxLen = len;
+    }
+  }
+  const nextCode = new Uint16Array(maxBits + 1);
+  let code = 0;
+  for (let b = 1; b <= maxBits; b++) {
+    code = (code + count[b - 1]) << 1;
+    nextCode[b] = code;
+  }
+  const fastBits = 9;
+  const fast = new Int32Array(1 << fastBits);
+  const slowCodes = [];
+  const slowLens = [];
+  const slowSyms = [];
+  for (let sym = 0; sym < lengths.length; sym++) {
+    const len = lengths[sym];
+    if (!len) continue;
+    const c = nextCode[len]++;
+    let rev = 0;
+    for (let k = 0; k < len; k++) rev = (rev << 1) | ((c >>> k) & 1);
+    if (len <= fastBits) {
+      const val = (sym << 4) | len;
+      const step = 1 << len;
+      for (let idx = rev; idx < 512; idx += step) fast[idx] = val;
+    } else {
+      slowCodes.push(rev);
+      slowLens.push(len);
+      slowSyms.push(sym);
+    }
+  }
+  return { fast, maxLen, slowCodes, slowLens, slowSyms };
+}
+
+const FIXED_LIT_TREE = buildHuff(FIXED_LIT);
+const FIXED_DIST_TREE = buildHuff(FIXED_DIST);
+
+/** Descomprime un archivo gzip (RFC 1952 + RFC 1951) en JS puro, sin depender de `DecompressionStream`. */
+export function gunzipBytes(input) {
+  const src = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (src.length < 18 || src[0] !== 0x1f || src[1] !== 0x8b || src[2] !== 8) throw new Error("gzip_header");
+  const flg = src[3];
+  let pos = 10;
+  if (flg & 4) {
+    if (pos + 2 > src.length) throw new Error("gzip_short");
+    pos += 2 + (src[pos] | (src[pos + 1] << 8));
+  }
+  if (flg & 8) { while (pos < src.length && src[pos] !== 0) pos++; pos++; }
+  if (flg & 16) { while (pos < src.length && src[pos] !== 0) pos++; pos++; }
+  if (flg & 2) pos += 2;
+  if (pos >= src.length - 8) throw new Error("gzip_short");
+
+  const dv = new DataView(src.buffer, src.byteOffset, src.byteLength);
+  const isizeHint = dv.getUint32(src.length - 4, true);
+  const outCap = isizeHint > 0 && isizeHint <= 256 * 1024 * 1024 ? isizeHint : Math.min(256 * 1024 * 1024, Math.max(65536, src.length * 4));
+  let out = new Uint8Array(outCap);
+  let outPos = 0;
+
+  const ensure = (extra) => {
+    if (outPos + extra <= out.length) return;
+    let next = out.length * 2;
+    while (next < outPos + extra) next *= 2;
+    const grown = new Uint8Array(next);
+    grown.set(out.subarray(0, outPos));
+    out = grown;
+  };
+
+  let bitBuf = 0;
+  let bitCount = 0;
+  const limit = src.length - 8;
+
+  const fill = (n) => {
+    while (bitCount < n) {
+      if (pos >= limit) throw new Error("deflate_eof");
+      bitBuf |= src[pos++] << bitCount;
+      bitCount += 8;
+    }
+  };
+  const readBits = (n) => {
+    if (!n) return 0;
+    fill(n);
+    const v = bitBuf & ((1 << n) - 1);
+    bitBuf >>>= n;
+    bitCount -= n;
+    return v;
+  };
+  const decodeSym = (tree) => {
+    if (bitCount < tree.maxLen) {
+      while (bitCount <= 24 && pos < limit) {
+        bitBuf |= src[pos++] << bitCount;
+        bitCount += 8;
+      }
+    }
+    const entry = tree.fast[bitBuf & 511];
+    if (entry > 0) {
+      const len = entry & 15;
+      if (bitCount < len) throw new Error("deflate_eof");
+      bitBuf >>>= len;
+      bitCount -= len;
+      return entry >>> 4;
+    }
+    const { slowCodes, slowLens, slowSyms } = tree;
+    for (let i = 0; i < slowCodes.length; i++) {
+      const len = slowLens[i];
+      if (bitCount >= len && (bitBuf & ((1 << len) - 1)) === slowCodes[i]) {
+        bitBuf >>>= len;
+        bitCount -= len;
+        return slowSyms[i];
+      }
+    }
+    throw new Error("deflate_huff");
+  };
+
+  let bfinal = 0;
+  while (!bfinal) {
+    bfinal = readBits(1);
+    const btype = readBits(2);
+    if (btype === 0) {
+      bitBuf = 0;
+      bitCount = 0;
+      if (pos + 4 > limit) throw new Error("deflate_eof");
+      const len = src[pos] | (src[pos + 1] << 8);
+      const nlen = src[pos + 2] | (src[pos + 3] << 8);
+      pos += 4;
+      if ((len ^ 0xffff) !== nlen || pos + len > limit) throw new Error("deflate_stored");
+      ensure(len);
+      out.set(src.subarray(pos, pos + len), outPos);
+      pos += len;
+      outPos += len;
+    } else if (btype === 1 || btype === 2) {
+      let litTree = FIXED_LIT_TREE;
+      let distTree = FIXED_DIST_TREE;
+      if (btype === 2) {
+        const hlit = readBits(5) + 257;
+        const hdist = readBits(5) + 1;
+        const hclen = readBits(4) + 4;
+        const clLens = new Uint8Array(19);
+        for (let i = 0; i < hclen; i++) clLens[CL_ORDER[i]] = readBits(3);
+        const clTree = buildHuff(clLens);
+        const totalCodes = hlit + hdist;
+        const codeLens = new Uint8Array(totalCodes);
+        let idx = 0;
+        while (idx < totalCodes) {
+          const sym = decodeSym(clTree);
+          if (sym < 16) {
+            codeLens[idx++] = sym;
+          } else if (sym === 16) {
+            if (!idx) throw new Error("deflate_cl");
+            const rep = 3 + readBits(2);
+            if (idx + rep > totalCodes) throw new Error("deflate_cl");
+            const prev = codeLens[idx - 1];
+            for (let r = 0; r < rep; r++) codeLens[idx++] = prev;
+          } else if (sym === 17) {
+            const rep = 3 + readBits(3);
+            if (idx + rep > totalCodes) throw new Error("deflate_cl");
+            for (let r = 0; r < rep; r++) codeLens[idx++] = 0;
+          } else if (sym === 18) {
+            const rep = 11 + readBits(7);
+            if (idx + rep > totalCodes) throw new Error("deflate_cl");
+            for (let r = 0; r < rep; r++) codeLens[idx++] = 0;
+          } else {
+            throw new Error("deflate_cl");
+          }
+        }
+        litTree = buildHuff(codeLens.subarray(0, hlit));
+        distTree = buildHuff(codeLens.subarray(hlit));
+      }
+      for (;;) {
+        const sym = decodeSym(litTree);
+        if (sym < 256) {
+          if (outPos >= out.length) ensure(1);
+          out[outPos++] = sym;
+        } else if (sym === 256) {
+          break;
+        } else {
+          const li = sym - 257;
+          if (li >= LEN_BASE.length) throw new Error("deflate_len");
+          const length = LEN_BASE[li] + readBits(LEN_EXTRA[li]);
+          const ds = decodeSym(distTree);
+          if (ds >= DIST_BASE.length) throw new Error("deflate_dist");
+          const dist = DIST_BASE[ds] + readBits(DIST_EXTRA[ds]);
+          if (dist > outPos) throw new Error("deflate_dist");
+          ensure(length);
+          let srcIdx = outPos - dist;
+          if (dist >= length) {
+            out.copyWithin(outPos, srcIdx, srcIdx + length);
+            outPos += length;
+          } else {
+            for (let k = 0; k < length; k++) out[outPos++] = out[srcIdx++];
+          }
+        }
+      }
+    } else {
+      throw new Error("deflate_btype");
+    }
+  }
+  return outPos === out.length ? out : out.subarray(0, outPos);
+}
+
+// ---------------------------------------------------------------------------------------------- gzip (nativo si existe, con respaldo JS)
 
 async function through(bytes, stream) {
   const res = new Response(new Blob([bytes]).stream().pipeThrough(stream));
@@ -142,7 +367,16 @@ export function defaultCompress() {
   return typeof CompressionStream === "function" && typeof Response === "function" && typeof Blob === "function" ? (bytes) => through(bytes, new CompressionStream("gzip")) : null;
 }
 export function defaultDecompress() {
-  return typeof DecompressionStream === "function" && typeof Response === "function" && typeof Blob === "function" ? (bytes) => through(bytes, new DecompressionStream("gzip")) : null;
+  if (typeof DecompressionStream === "function" && typeof Response === "function" && typeof Blob === "function") {
+    return async (bytes) => {
+      try {
+        return await through(bytes, new DecompressionStream("gzip"));
+      } catch (e) {
+        return gunzipBytes(bytes);
+      }
+    };
+  }
+  return async (bytes) => gunzipBytes(bytes);
 }
 
 const isGzip = (u8) => u8.length > 2 && u8[0] === 0x1f && u8[1] === 0x8b;
