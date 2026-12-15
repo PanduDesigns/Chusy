@@ -155,21 +155,27 @@ export function createDriveStorage({
   // El puente (Apps Script)
   // -------------------------------------------------------------------------
 
-  async function callGateway(payload) {
+  async function callGateway(payload, { viaGet = false } = {}) {
     const c = cfg();
     if (!isValidGatewayUrl(c.gatewayUrl)) throw new DriveError("not_configured", "Falta la dirección del puente de Google Drive (Administración → Archivos en Google Drive).");
     let res;
     try {
-      // text/plain: es una petición «simple» y el navegador no manda el preflight
-      // que Apps Script no sabe contestar. `redirect: follow` es lo normal, pero
-      // se explicita: la respuesta SIEMPRE llega tras una redirección a
-      // script.googleusercontent.com.
-      res = await fetchFn(c.gatewayUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(payload),
-        redirect: "follow",
-      });
+      if (viaGet) {
+        const qs = new URLSearchParams();
+        Object.entries(payload || {}).forEach(([k, v]) => { if (v != null) qs.set(k, String(v)); });
+        res = await fetchFn(`${c.gatewayUrl}?${qs.toString()}`, { method: "GET", redirect: "follow" });
+      } else {
+        // text/plain: es una petición «simple» y el navegador no manda el preflight
+        // que Apps Script no sabe contestar. `redirect: follow` es lo normal, pero
+        // se explicita: la respuesta SIEMPRE llega tras una redirección a
+        // script.googleusercontent.com.
+        res = await fetchFn(c.gatewayUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload),
+          redirect: "follow",
+        });
+      }
     } catch (e) {
       throw new DriveError("gateway_unreachable", GATEWAY_UNREACHABLE_MESSAGE, { cause: e });
     }
@@ -194,9 +200,15 @@ export function createDriveStorage({
       } catch (e) {
         throw new DriveError("no_session", "Inicia sesión en Chusy para usar los archivos.", { cause: e });
       }
-      const reply = await callGateway({ accion: "token", idToken });
+      let reply = await callGateway({ accion: "token", idToken });
+      // En algunos navegadores móviles/tablets (p. ej. Safari en iPadOS o con sesiones de Google),
+      // una redirección 302 en script.google.com convierte el POST en GET y llega sin cuerpo a doGet().
+      // Si el puente devolvió ok:true sin token/carpetaId, se reintenta por GET con los parámetros en la URL.
       if (typeof reply.token !== "string" || !reply.token || typeof reply.carpetaId !== "string" || !reply.carpetaId) {
-        throw new DriveError("gateway_bad_response", "El puente de Google Drive no entregó el permiso ni la carpeta. ¿Está el script actualizado?");
+        reply = await callGateway({ accion: "token", idToken }, { viaGet: true });
+      }
+      if (typeof reply.token !== "string" || !reply.token || typeof reply.carpetaId !== "string" || !reply.carpetaId) {
+        throw new DriveError("gateway_bad_response", `El puente de Google Drive no entregó el permiso ni la carpeta (recibido: ${JSON.stringify(reply)}).`);
       }
       const seconds = Math.min(Number(reply.expiraEnSegundos) || TOKEN_REUSE_SECONDS, TOKEN_REUSE_SECONDS);
       tokenInfo = { token: reply.token, folderId: reply.carpetaId, expiresAt: now() + seconds * 1000 };
