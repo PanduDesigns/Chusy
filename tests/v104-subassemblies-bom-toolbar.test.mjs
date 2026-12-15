@@ -302,7 +302,7 @@ const click = (el) => el.dispatchEvent(new window.MouseEvent("click", { bubbles:
   h.close && h.close();
   clearBody();
 
-  check("README, novedades y versión de la v104", (() => { const rd = read("README.md"); return /\(v104\)/.test(rd) && /v103 → v104 \(Chusy-104\.zip\)/.test(rd) && /cad-step-info\.js/.test(rd) && JSON.parse(read("package.json")).version === "104.0.0" && read("js/whats-new.js").includes("id: 104,"); })());
+  check("README, novedades y versión de la v104", (() => { const rd = read("README.md"); return /\(v104\)/.test(rd) && /v103 → v104 \(Chusy-104\.zip\)/.test(rd) && /cad-step-info\.js/.test(rd) && parseInt(JSON.parse(read("package.json")).version, 10) >= 104 && read("js/whats-new.js").includes("id: 104,"); })());
   check("tests/run-all.mjs menciona la v104", /v104/.test(read("tests/run-all.mjs")));
 }
 

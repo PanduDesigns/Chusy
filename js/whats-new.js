@@ -25,6 +25,16 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 105,
+    date: "2026-12-16",
+    title: "Tablet: aviso en vez de cierres con piezas sin malla, y las mallas se preparan solas",
+    items: [
+      "En una tablet, una pieza pesada de Drive que aún no tiene malla precalculada ya no se lee a ciegas (la página se cerraba sola): se avisa y puedes elegir «Leerla igualmente».",
+      "Cuando alguien abre desde un ordenador una pieza de Drive sin malla, la malla se prepara sola en segundo plano y después la tablet la abre al instante.",
+      "Las mallas anteriores se completan con las descripciones y los subconjuntos: lo hace el administrador al entrar (aunque hiciera otra revisión hace poco) y también cualquiera que abra la pieza desde un ordenador. La descripción aparece la siguiente vez que se abre.",
+    ],
+  },
+  {
     id: 104,
     date: "2026-12-15",
     title: "Visor 3D: subconjuntos que se pueden abrir y elegir, lista de materiales por niveles con descripción y botones por categorías",

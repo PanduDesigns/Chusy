@@ -16,9 +16,11 @@ import { bakeStepBuffer, isBakeableStepName } from "./cad-mesh-bake.js";
 import { runMeshSweep, createFailureStore, hasCurrentMesh } from "./cad-mesh-sweep.js";
 import { STEP_UPLOADED_EVENT } from "./mesh-events.js";
 import { CAD_MAX_FILE_BYTES } from "./cad-engine.js";
+import { MESH_FILE_VERSION } from "./cad-mesh-file.js";
 
 export const MESH_AUTO_KEY = "chusy_mesh_auto"; // «off» = el administrador no quiere el barrido automático (en este navegador)
-export const MESH_LAST_KEY = "chusy_mesh_sweep"; // { t, pending }: cuándo terminó el último barrido completo
+export const MESH_LAST_KEY = "chusy_mesh_sweep"; // { t, pending, w }: cuándo terminó el último barrido completo (w = revisión del barrido: el de la v103, sin `w`, no vale para saltarse el de la v104)
+export const MESH_SWEEP_REV = 1; // v104: el barrido también recalcula las mallas sin `info` (descripciones y subconjuntos)
 export const MESH_LOCK_KEY = "chusy_mesh_lock"; // otra pestaña de este navegador está barriendo ahora
 export const MESH_AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export const MESH_LOCK_STALE_MS = 2 * 60 * 1000;
@@ -99,7 +101,7 @@ export function createMeshService({
     if (sweeping) return { skipped: "en_curso" };
     if (!manual) {
       const last = lastSweep();
-      if (last && now() - Number(last.t) < MESH_AUTO_INTERVAL_MS && !Number(last.pending)) return { skipped: "reciente" };
+      if (last && Number(last.w) === MESH_SWEEP_REV && now() - Number(last.t) < MESH_AUTO_INTERVAL_MS && !Number(last.pending)) return { skipped: "reciente" };
     }
     if (!acquireTabLock()) return { skipped: "otra_pestana" };
     sweeping = true;
@@ -116,7 +118,7 @@ export function createMeshService({
           emit();
         },
       });
-      if (!summary.stopped && !summary.error && summary.complete) set(MESH_LAST_KEY, JSON.stringify({ t: now(), pending: summary.failed }));
+      if (!summary.stopped && !summary.error && summary.complete) set(MESH_LAST_KEY, JSON.stringify({ t: now(), pending: summary.failed, w: MESH_SWEEP_REV }));
     } catch (e) {
       summary = { error: (e && e.message) || String(e), stopped: false, baked: 0, failed: 0, trashed: 0 };
     } finally {
@@ -131,11 +133,11 @@ export function createMeshService({
   }
 
   // -------- mallas de los STEP que se acaban de subir
-  function scheduleUpload({ file, driveId, name, size } = {}) {
-    if (!canWork() || !file || !driveId || !isBakeableStepName(name || file.name)) return false;
-    const bytes = Number(size) || Number(file.size) || 0;
+  function scheduleUpload({ file = null, driveId, name, size, fetch = false } = {}) {
+    if (!canWork() || (!file && !fetch) || !driveId || !isBakeableStepName(name || (file && file.name))) return false;
+    const bytes = Number(size) || (file && Number(file.size)) || 0;
     if (!bytes || bytes > CAD_MAX_FILE_BYTES) return false;
-    uploads.push({ file, driveId: String(driveId), name: String(name || file.name), size: bytes });
+    uploads.push({ file, driveId: String(driveId), name: String(name || (file && file.name)), size: bytes });
     emit();
     pump();
     return true;
@@ -152,8 +154,8 @@ export function createMeshService({
         jobController = new AbortController();
         const signal = jobController.signal;
         try {
-          if (hasCurrentMesh(await storage.findMeshes(job.driveId, { signal }))) continue;
-          const buffer = await job.file.arrayBuffer();
+          if (hasCurrentMesh(await storage.findMeshes(job.driveId, { signal }), MESH_FILE_VERSION, true)) continue; // v105: una malla sin `info` (de la v103) no cuenta
+          const buffer = job.file ? await job.file.arrayBuffer() : await (await storage.downloadBlob({ driveId: job.driveId, size: job.size }, { type: "application/octet-stream", signal })).arrayBuffer();
           const out = await lockedBake(buffer, { name: job.name, size: job.size, id: job.driveId, signal, onStatus: (text) => { uploadInfo.text = text; emit(); } });
           await storage.uploadMesh(new Blob([out.bytes], { type: "application/octet-stream" }), { srcId: job.driveId, srcName: job.name, srcSize: job.size, uid: getUid(), signal });
         } catch (e) {

@@ -81,7 +81,7 @@ function fakeDrive({ files: initial, existingFor = {}, failUpload = null, failDo
   d.storage = {
     isEnabled: () => true,
     listChusyFiles: async () => ({ files: [...d.files], complete: true }),
-    findMeshes: async (id) => { d.log.push(`find:${id}`); return [...(existingFor[id] ? [meshOf(`late-${id}`, id, 0.1)] : []), ...d.files.filter((f) => f.appProperties && f.appProperties.role === "mesh" && f.appProperties.src === id)]; },
+    findMeshes: async (id) => { d.log.push(`find:${id}`); return [...(existingFor[id] ? [(() => { const m = meshOf(`late-${id}`, id, 0.1); m.appProperties.inf = "1"; return m; })()] : []), ...d.files.filter((f) => f.appProperties && f.appProperties.role === "mesh" && f.appProperties.src === id)]; },
     downloadBlob: async (att) => { d.log.push(`down:${att.driveId}`); if (failDownload[att.driveId]) { const e = new Error("no está"); e.code = failDownload[att.driveId]; throw e; } return new Blob([new Uint8Array(Number(att.size) || 8)]); },
     uploadMesh: async (blob, o) => { d.log.push(`up:${o.srcId}`); if (failUpload) throw failUpload; d.uploaded.push({ srcId: o.srcId, srcName: o.srcName, size: blob.size, uid: o.uid }); { const m = meshOf(`m-${o.srcId}`, o.srcId, 0.01); m.appProperties.inf = "1"; d.files.push(m); } /* v104: las mallas nuevas llevan la marca `inf` */ return { driveId: `m-${o.srcId}` }; },
     trashFiles: async (ids) => { d.trashed.push(...ids); return { ok: ids.length, failed: 0 }; },
@@ -178,7 +178,7 @@ const bytesOf = (n) => new File([new Uint8Array(n)], "x.step");
   s.dispose();
 }
 { // ya tiene malla / un fallo no rompe nada / «Detener» vacía la cola
-  const d = fakeDrive({ files: [meshOf("mm", "E1", 0.1)] });
+  const d = fakeDrive({ files: [(() => { const m = meshOf("mm", "E1", 0.1); m.appProperties.inf = "1"; return m; })()] }); // v104/v105: una malla con `inf` (con descripciones)
   let n = 0;
   const s = svcMod.createMeshService({ storage: d.storage, bake: async (b, o) => { n++; await sleep(30); return okBake(b, o); }, store: mem() });
   s.scheduleUpload({ file: new File([new Uint8Array(9)], "a.step"), driveId: "E1", name: "a.step", size: 9 });

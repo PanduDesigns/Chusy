@@ -24,9 +24,10 @@
 import { el, escapeHtml, showToast } from "../utils.js";
 import { formatBytes } from "../drive-files.js";
 import { isAbortError } from "../drive-storage.js";
-import { loadCadEngine, loadCadThree, CAD_MAX_FILE_BYTES, tessellationFor, tessellationParams, isMemoryConstrainedDevice, coarserTessellation, CAD_TESSELLATION_LADDER } from "../cad-engine.js";
+import { loadCadEngine, loadCadThree, CAD_MAX_FILE_BYTES, CAD_FAST_FROM_BYTES_MOBILE, tessellationFor, tessellationParams, isMemoryConstrainedDevice, coarserTessellation, CAD_TESSELLATION_LADDER } from "../cad-engine.js";
 import { markReading, clearReading, interruptedReading, readingId } from "../cad-crash-guard.js";
 import { unpackMeshFile, meshFileToOcctResult } from "../cad-mesh-file.js";
+import { announceStepUploaded } from "../mesh-events.js";
 import { parseStepAsync } from "../cad-parse.js";
 import { createIdbStore, readCadCache, writeCadCache, cadCacheKey } from "../cad-cache.js";
 import {
@@ -456,11 +457,17 @@ export function openCadViewerModal(options = {}) {
     setMessage(node);
   }
 
-  function showError(text, { download = false } = {}) {
+  function showError(text, { download = false, extra = [] } = {}) {
     finishReading(); // un error controlado no es un cierre por memoria: se quita la marca
     const node = el(`<div class="cad-viewer-need cad-viewer-need--error"><div class="cad-viewer-need__icon">⚠️</div><p data-cad="error-text"></p><div class="cad-viewer-need__actions"></div></div>`);
     node.querySelector('[data-cad="error-text"]').textContent = text;
     const actions = node.querySelector(".cad-viewer-need__actions");
+    for (const x of extra) { // v105: botones propios del aviso (p. ej. «Leerla igualmente»)
+      const b = el(`<button type="button" class="btn${x.primary ? " btn--primary" : ""}"></button>`);
+      b.textContent = x.label;
+      b.addEventListener("click", x.onClick);
+      actions.appendChild(b);
+    }
     if (download && attachment && storage) {
       const btn = el(`<button type="button" class="btn btn--primary">⬇ Descargar archivo</button>`);
       btn.addEventListener("click", async () => {
@@ -579,13 +586,15 @@ export function openCadViewerModal(options = {}) {
    * `{ result, tess, srcSize }` o `null` si no hay (piezas locales, sin Drive, aún sin calcular) o algo falla: entonces se lee el STEP como siempre.
    * Mientras se abre se deja la marca anti-cierre con `tess: "mesh"`: si la página muere aquí, la próxima vez no se vuelve a intentar con esta malla.
    */
+  let meshMissing = false; // v105: se buscó la malla en Drive y NO hay
   async function loadPrebuiltMesh({ name, size, meta }) {
     if (!storage || typeof storage.findMesh !== "function" || typeof storage.downloadMesh !== "function" || !meta || !meta.id) return null;
     const signal = abort ? abort.signal : undefined;
     try {
       showStatus("Buscando la malla precalculada…");
       const found = await storage.findMesh(meta.id, { signal });
-      if (closed || !found) return null;
+      if (closed) return null;
+      if (!found) { meshMissing = true; return null; }
       if (readingStore && readingKey) markReading(readingStore, readingKey, "mesh");
       const bytes = await storage.downloadMesh(found, {
         signal,
@@ -604,8 +613,9 @@ export function openCadViewerModal(options = {}) {
     }
   }
 
-  async function loadBuffer(getBuffer, name, size, meta = {}, { forceTess = null } = {}) {
+  async function loadBuffer(getBuffer, name, size, meta = {}, { forceTess = null, allowTabletRead = false } = {}) {
     if (closed) return;
+    meshMissing = false;
     disposeScene();
     toolbar.hidden = true;
     if (size && size > CAD_MAX_FILE_BYTES) {
@@ -652,6 +662,14 @@ export function openCadViewerModal(options = {}) {
           : `«${name}» se quedó sin memoria al abrirla incluso con la malla más simplificada, y la página se recargó. Ábrela desde un ordenador, o cierra otras pestañas y aplicaciones e inténtalo de nuevo.`, { download: !!attachment && !localStepFile });
         return;
       }
+      // v105 · en una tablet, un STEP de Drive pesado SIN malla precalculada no se lee con OpenCascade (la página se cierra sola): se avisa y se deja
+      // elegir. Un ordenador que abra la pieza deja la malla en Drive (más abajo) y a partir de ahí la tablet la abre al instante.
+      if (!result && constrained && !allowTabletRead && !forceTess && meta.id && storage && size >= CAD_FAST_FROM_BYTES_MOBILE) {
+        showError(`«${name}» (${formatBytes(size)}) aún no tiene la malla precalculada y es demasiado pesada para leerla en esta tablet: la página podría cerrarse. Ábrela una vez desde un ordenador (la malla se prepara sola y después se abrirá aquí al instante) o pide al administrador que revise las mallas en «Almacenamiento de Drive».`, {
+          extra: [{ label: "Leerla igualmente (puede cerrarse)", onClick: () => loadBuffer(getBuffer, name, size, meta, { allowTabletRead: true }) }],
+        });
+        return;
+      }
       let buffer = null;
       const bufferPromise = result ? null : Promise.resolve(getBuffer()).then((b) => { buffer = b; return b; }); // se baja mientras carga el motor 3D
       const eng = await enginePromise;
@@ -659,7 +677,7 @@ export function openCadViewerModal(options = {}) {
       if (closed) return;
       engine = eng;
       // «Calidad alta» necesita el archivo: se guarda cómo conseguirlo (sin volver a bajarlo si ya se bajó)
-      lastLoad = { getBuffer: () => (buffer ? Promise.resolve(buffer) : Promise.resolve(getBuffer()).then((b) => { buffer = b; return b; })), name, size, meta };
+      lastLoad = { getBuffer: () => (buffer && buffer.byteLength ? Promise.resolve(buffer) : Promise.resolve(getBuffer()).then((b) => { buffer = b; return b; })), name, size, meta };
       if (!result) {
         const bytes = buffer.byteLength !== undefined ? buffer.byteLength : size;
         tess = tess || tessellationFor(bytes, { constrained });
@@ -678,6 +696,10 @@ export function openCadViewerModal(options = {}) {
       await buildSceneAsync(eng, result, { tess, fromCache, crashNote, fromMesh });
       if (closed) return;
       setMessage(null);
+      // v105: un ordenador acaba de leer un STEP de Drive que no tenía malla: se la deja (el servicio de mallas la calcula y la sube en segundo plano), para que la tablet pueda abrirlo
+      if (meshMissing && !constrained && !fromCache && !fromMesh && meta.id && buffer && buffer.byteLength) announceStepUploaded({ file: new File([buffer], name, { type: "application/octet-stream" }), driveId: meta.id, name, size: buffer.byteLength });
+      // v105: una malla de la v103 no trae las descripciones ni los subconjuntos: desde un ordenador se completa en segundo plano (el servicio baja el STEP y la recalcula)
+      if (fromMesh && !constrained && !result.info && meta.id && size) announceStepUploaded({ driveId: meta.id, name, size, fetch: true });
       if (!fromCache && cacheStore && key) writeCadCache(key, result, cacheStore); // sin esperar: no retrasa lo que ya se ve (v103: la malla precalculada también se guarda en este navegador)
     } catch (e) {
       if (closed || isAbortError(e)) return;
