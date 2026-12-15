@@ -587,26 +587,31 @@ export function openCadViewerModal(options = {}) {
    * Mientras se abre se deja la marca anti-cierre con `tess: "mesh"`: si la página muere aquí, la próxima vez no se vuelve a intentar con esta malla.
    */
   let meshMissing = false; // v105: se buscó la malla en Drive y NO hay
+  let meshError = null; // v105: motivo exacto si falló buscar, descargar o descomprimir la malla
   async function loadPrebuiltMesh({ name, size, meta }) {
     if (!storage || typeof storage.findMesh !== "function" || typeof storage.downloadMesh !== "function" || !meta || !meta.id) return null;
     const signal = abort ? abort.signal : undefined;
+    let step = "buscar";
     try {
       showStatus("Buscando la malla precalculada…");
       const found = await storage.findMesh(meta.id, { signal });
       if (closed) return null;
       if (!found) { meshMissing = true; return null; }
       if (readingStore && readingKey) markReading(readingStore, readingKey, "mesh");
+      step = "descargar";
       const bytes = await storage.downloadMesh(found, {
         signal,
         onProgress: ({ loaded, total }) => { if (!closed && !model) showStatus(`Descargando la malla de «${name}»… ${formatBytes(loaded)}${total ? ` de ${formatBytes(total)}` : ""}`, total ? Math.min(1, loaded / total) : null); },
       });
       if (closed) return null;
+      step = "descomprimir";
       showStatus("Preparando la malla…");
       const decoded = await unpackMeshFile(bytes);
       if (closed) return null;
       return { result: meshFileToOcctResult(decoded), tess: decoded.meta.tess, srcSize: decoded.meta.srcSize };
     } catch (e) {
       if (closed || isAbortError(e)) throw e;
+      meshError = `[${step}] ${(e && e.message) || String(e)}`;
       console.warn("cad-viewer: la malla precalculada no está disponible; se lee el STEP:", e);
       finishReading();
       return null;
@@ -616,6 +621,7 @@ export function openCadViewerModal(options = {}) {
   async function loadBuffer(getBuffer, name, size, meta = {}, { forceTess = null, allowTabletRead = false } = {}) {
     if (closed) return;
     meshMissing = false;
+    meshError = null;
     disposeScene();
     toolbar.hidden = true;
     if (size && size > CAD_MAX_FILE_BYTES) {
@@ -665,7 +671,10 @@ export function openCadViewerModal(options = {}) {
       // v105 · en una tablet, un STEP de Drive pesado SIN malla precalculada no se lee con OpenCascade (la página se cierra sola): se avisa y se deja
       // elegir. Un ordenador que abra la pieza deja la malla en Drive (más abajo) y a partir de ahí la tablet la abre al instante.
       if (!result && constrained && !allowTabletRead && !forceTess && meta.id && storage && size >= CAD_FAST_FROM_BYTES_MOBILE) {
-        showError(`«${name}» (${formatBytes(size)}) aún no tiene la malla precalculada y es demasiado pesada para leerla en esta tablet: la página podría cerrarse. Ábrela una vez desde un ordenador (la malla se prepara sola y después se abrirá aquí al instante) o pide al administrador que revise las mallas en «Almacenamiento de Drive».`, {
+        const detail = meshError
+          ? `Error al cargar la malla precalculada de «${name}» (${formatBytes(size)}): ${meshError} (ID: ${meta.id}).`
+          : `«${name}» (${formatBytes(size)}) aún no tiene la malla precalculada (ID buscado: ${meta.id}) y es demasiado pesada para leerla en esta tablet: la página podría cerrarse. Ábrela una vez desde un ordenador (la malla se prepara sola y después se abrirá aquí al instante) o pide al administrador que revise las mallas en «Almacenamiento de Drive».`;
+        showError(detail, {
           extra: [{ label: "Leerla igualmente (puede cerrarse)", onClick: () => loadBuffer(getBuffer, name, size, meta, { allowTabletRead: true }) }],
         });
         return;
@@ -700,6 +709,8 @@ export function openCadViewerModal(options = {}) {
       if (meshMissing && !constrained && !fromCache && !fromMesh && meta.id && buffer && buffer.byteLength) announceStepUploaded({ file: new File([buffer], name, { type: "application/octet-stream" }), driveId: meta.id, name, size: buffer.byteLength });
       // v105: una malla de la v103 no trae las descripciones ni los subconjuntos: desde un ordenador se completa en segundo plano (el servicio baja el STEP y la recalcula)
       if (fromMesh && !constrained && !result.info && meta.id && size) announceStepUploaded({ driveId: meta.id, name, size, fetch: true });
+      // v105: si el ordenador abrió desde su caché local, comprueba en segundo plano que la malla exista en Drive (y si falta, la genera)
+      if (fromCache && !constrained && meta.id && size) announceStepUploaded({ driveId: meta.id, name, size, fetch: true });
       if (!fromCache && cacheStore && key) writeCadCache(key, result, cacheStore); // sin esperar: no retrasa lo que ya se ve (v103: la malla precalculada también se guarda en este navegador)
     } catch (e) {
       if (closed || isAbortError(e)) return;
