@@ -25,6 +25,17 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 106,
+    date: "2026-12-16",
+    title: "Visor 3D: cubo de vistas como el de Inventor, separar solo una pieza, lista de materiales movible y gestos",
+    items: [
+      "El cubo de vistas se puede girar arrastrándolo y cada cara tiene 9 zonas: el centro va a la cara, los bordes a la vista de la arista y las esquinas a la vista diagonal. Alrededor, flechas ▲▼◀▶ para pasar a la cara contigua y ↺ ↻ para girar la vista 90º (⌂ vuelve a la isométrica).",
+      "Nuevo «↔ Separar» en la ficha de la pieza o subconjunto elegido (o tecla E): lo separas del resto arrastrando una flecha de color sobre la pieza o con el deslizador, hacia fuera o por X, Y o Z. El resto del conjunto se queda montado y puedes separar varias; «↩» las devuelve a su sitio.",
+      "La lista de materiales se mueve (arrastra su cabecera) y se redimensiona (sus bordes y esquinas); recuerda dónde la dejaste y un doble clic en la cabecera la devuelve a su sitio. Quitamos las columnas «Vol. cm³» y «kg total» de la tabla (Copiar y CSV las siguen llevando).",
+      "En una tablet el botón «⌨ Atajos» pasa a «✋ Gestos» y enseña los gestos con los dedos del visor (y un enlace para ver los atajos de teclado).",
+    ],
+  },
+  {
     id: 105,
     date: "2026-12-16",
     title: "Tablet: aviso en vez de cierres con piezas sin malla, y las mallas se preparan solas",

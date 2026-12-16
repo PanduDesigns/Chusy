@@ -39,12 +39,13 @@ import { CAD_COLOR_MODES, CAD_COLOR_LABELS, resolveColorMode } from "../cad-colo
 import { computeSectionPlane, isPointClipped, formatSectionPosition, installSectionShading, sectionQuad, sectionTForPoint, closestParamOnAxis, SECTION_AXES, SECTION_CAP_COLOR } from "../cad-section.js";
 import { buildAssemblyTree, nodeVisibility, nodeGhost, hideToggled, ghostToggled, isolatedState, isIsolated, filterAssemblyNodes, findAssemblyNodes, nodeAncestors, enclosingAssembly, nodeCounts } from "../cad-assembly.js";
 import { scanStepInfo } from "../cad-step-info.js";
-import { computeExplodeOffsets, explodeFactor } from "../cad-explode.js";
-import { cubeFaces, cubeCameraTransform, CUBE_SIZE } from "../cad-cube.js";
+import { computeExplodeOffsets, explodeFactor, radialDirection, componentAlong, offsetAlongAxis, mergeOffsets, moveRange } from "../cad-explode.js";
+import { cubeFaces, cubeCells, cubeCameraTransform, CUBE_SIZE, CUBE_SIZE_TOUCH, adjacentFaceDirection, orbitDirection, rolledUp } from "../cad-cube.js";
+import { attachFloatingWindow } from "../floating-window.js";
 import { MASS_MATERIALS, materialDensity, massKg, fmtNum } from "../cad-mass.js";
 import { buildBomRows, bomTotals, bomToText, buildBomTree, flattenBomTree, bomTreeTotals, bomTreeToText } from "../cad-bom.js";
 import { composeCapture, canvasToBlob, captureFileName, copyImageToClipboard, downloadBlob } from "../cad-capture.js";
-import { SHORTCUTS, actionForKey, isTypingTarget } from "../cad-shortcuts.js";
+import { SHORTCUTS, GESTURES, actionForKey, isTypingTarget, prefersGestureHelp } from "../cad-shortcuts.js";
 import { createAoPass } from "../cad-ao.js";
 import { connectSpaceMouse, spaceMouseMotion, navigateWithSpaceMouse } from "../cad-spacemouse.js";
 import {
@@ -203,6 +204,7 @@ export function openCadViewerModal(options = {}) {
               <div class="cad-selection__count" data-cad="selection-count" hidden></div>
               <div class="cad-selection__actions">
                 <button type="button" class="cad-viewer-btn" data-cad="sel-up" hidden title="Elegir el subconjunto al que pertenece esta pieza (U)">⬆ Subconjunto</button>
+                <button type="button" class="cad-viewer-btn" data-cad="sel-move" aria-pressed="false" title="Separar solo esta pieza o subconjunto, sin mover el resto (E)">↔ Separar</button>
                 <button type="button" class="cad-viewer-btn" data-cad="sel-hide" title="Ocultar la pieza elegida">Ocultar</button>
                 <button type="button" class="cad-viewer-btn" data-cad="sel-ghost" title="Poner la pieza elegida transparente">Transparente</button>
                 <button type="button" class="cad-viewer-btn" data-cad="sel-solo" title="Ver solo la pieza elegida">Solo esta</button>
@@ -238,8 +240,9 @@ export function openCadViewerModal(options = {}) {
               <ul data-cad="finder-list" role="listbox"></ul>
             </div>
             <div class="cad-help" data-cad="help-box" hidden role="dialog" aria-label="Atajos de teclado">
-              <div class="cad-help__head"><strong>⌨ Atajos de teclado</strong><button type="button" class="cad-section__close" data-cad="help-close" aria-label="Cerrar la ayuda">✕</button></div>
+              <div class="cad-help__head"><strong data-cad="help-title">⌨ Atajos de teclado</strong><button type="button" class="cad-section__close" data-cad="help-close" aria-label="Cerrar la ayuda">✕</button></div>
               <div class="cad-help__body" data-cad="help-body"></div>
+              <div class="cad-help__foot"><button type="button" class="cad-viewer-btn" data-cad="help-swap"></button></div>
             </div>
             <div class="cad-bom" data-cad="bom-box" hidden role="dialog" aria-label="Lista de materiales">
               <div class="cad-bom__head">
@@ -249,11 +252,35 @@ export function openCadViewerModal(options = {}) {
                 <label>Material <select data-cad="bom-material">${MASS_MATERIALS.map((m) => `<option value="${m.id}">${m.label}</option>`).join("")}</select></label>
                 <button type="button" class="cad-section__close" data-cad="bom-close" aria-label="Cerrar la lista">✕</button>
               </div>
-              <div class="cad-bom__hint">Haz clic en una fila para verla en el 3D (doble clic: acercar la cámara). ▸ despliega un subconjunto.</div>
-              <div class="cad-bom__scroll"><table class="cad-bom__table"><thead><tr><th>Pos.</th><th>Pieza</th><th>Descripción</th><th>Cant.</th><th>Largo</th><th>Ancho</th><th>Alto</th><th>Vol. cm³</th><th>kg ud.</th><th>kg total</th></tr></thead><tbody data-cad="bom-body"></tbody></table></div>
+              <div class="cad-bom__hint">Haz clic en una fila para verla en el 3D (doble clic: acercar la cámara). ▸ despliega un subconjunto. Arrastra la cabecera para mover la ventana y sus bordes para cambiar el tamaño (doble clic en la cabecera: la deja en su sitio).</div>
+              <div class="cad-bom__scroll"><table class="cad-bom__table"><thead><tr><th>Pos.</th><th>Pieza</th><th>Descripción</th><th>Cant.</th><th>Largo</th><th>Ancho</th><th>Alto</th><th>kg ud.</th></tr></thead><tbody data-cad="bom-body"></tbody></table></div>
               <div class="cad-bom__foot"><span data-cad="bom-summary"></span><span class="cad-bom__actions"><button type="button" class="cad-viewer-btn" data-cad="bom-copy">Copiar</button><button type="button" class="cad-viewer-btn" data-cad="bom-csv">Descargar CSV</button></span></div>
             </div>
-            <div class="cad-cube" data-cad="cube" aria-label="Cubo de vistas: pulsa una cara para ir a esa vista"><div class="cad-cube__scene" data-cad="cube-scene"></div></div>
+            <div class="cad-cube" data-cad="cube" aria-label="Cubo de vistas: pulsa una cara, una arista o una esquina; arrástralo para girar; las flechas pasan a la cara contigua">
+              <div class="cad-cube__scene" data-cad="cube-scene"></div>
+              <button type="button" class="cad-cube__btn cad-cube__arrow cad-cube__arrow--up" data-cube-arrow="up" title="Ir a la cara de arriba" aria-label="Ir a la cara de arriba">▲</button>
+              <button type="button" class="cad-cube__btn cad-cube__arrow cad-cube__arrow--down" data-cube-arrow="down" title="Ir a la cara de abajo" aria-label="Ir a la cara de abajo">▼</button>
+              <button type="button" class="cad-cube__btn cad-cube__arrow cad-cube__arrow--left" data-cube-arrow="left" title="Ir a la cara de la izquierda" aria-label="Ir a la cara de la izquierda">◀</button>
+              <button type="button" class="cad-cube__btn cad-cube__arrow cad-cube__arrow--right" data-cube-arrow="right" title="Ir a la cara de la derecha" aria-label="Ir a la cara de la derecha">▶</button>
+              <button type="button" class="cad-cube__btn cad-cube__roll cad-cube__roll--ccw" data-cube-roll="ccw" title="Girar la vista 90º a la izquierda" aria-label="Girar la vista 90 grados a la izquierda">↺</button>
+              <button type="button" class="cad-cube__btn cad-cube__roll cad-cube__roll--cw" data-cube-roll="cw" title="Girar la vista 90º a la derecha" aria-label="Girar la vista 90 grados a la derecha">↻</button>
+              <button type="button" class="cad-cube__btn cad-cube__home" data-cube-home title="Vista isométrica (0)" aria-label="Vista isométrica">⌂</button>
+            </div>
+            <div class="cad-move" data-cad="move" hidden role="dialog" aria-label="Separar la pieza elegida">
+              <div class="cad-move__head"><strong>↔ Separar</strong><span class="cad-move__name" data-cad="move-name"></span><button type="button" class="cad-section__close" data-cad="move-close" aria-label="Cerrar" title="Cerrar (Esc)">✕</button></div>
+              <div class="cad-move__axes" role="group" aria-label="Dirección en la que se separa">
+                <button type="button" class="cad-viewer-btn" data-move-axis="out" aria-pressed="true" title="Se aleja del centro del conjunto, como el explosionado general">Hacia fuera</button>
+                ${["x", "y", "z"].map((a) => `<button type="button" class="cad-viewer-btn" data-move-axis="${a}" aria-pressed="false" title="A lo largo del eje ${a.toUpperCase()} del modelo">${a.toUpperCase()}</button>`).join("")}
+              </div>
+              <input type="range" class="cad-move__slider" data-cad="move-slider" min="-100" max="100" step="1" value="0" aria-label="Cuánto se separa">
+              <div class="cad-move__readout" data-cad="move-readout"></div>
+              <div class="cad-move__row">
+                <button type="button" class="cad-viewer-btn" data-cad="move-reset-one" title="Devuelve esta pieza a su sitio">↩ Esta a su sitio</button>
+                <button type="button" class="cad-viewer-btn" data-cad="move-reset-all" title="Devuelve todas las piezas que has separado a su sitio">⟲ Todas</button>
+              </div>
+              <p class="cad-move__hint">Arrastra una flecha de color sobre la pieza (o usa el deslizador). El resto del conjunto se queda montado. Elige otra pieza para separarla también: cada una se queda donde la dejes.</p>
+              <p class="cad-move__count" data-cad="move-count"></p>
+            </div>
             <div class="cad-mouse3d" data-cad="mouse3d" hidden>
               <strong>🖲 Ratón 3D</strong>
               <p class="cad-mouse3d__hint">Si algún movimiento va al revés, márcalo:</p>
@@ -436,6 +463,10 @@ export function openCadViewerModal(options = {}) {
   let assembly = null; // { tree, expanded: Set, undo: [{ hidden, ghost }…], meshNode: Map(malla → nodo hoja), selected: nodo | null, highlight: malla | null } — solo en ensamblajes (≥ 2 piezas)
   let mouse3d = null, mouse3dLast = 0; // v101: conexión WebHID del SpaceMouse y el instante del último movimiento
   let lastPointerType = "mouse"; // v101: «mouse» | «touch» | «pen» (el margen de los toques es mayor)
+  // v106 · mover solo una pieza o subconjunto, ventana de la lista y cubo arrastrable
+  const manualMoves = new Map(); // id del nodo → { node, offset: [dx, dy, dz] }: lo que se ha separado a mano (se suma al explosionado general)
+  let moveOn = false, moveAxisMode = "out", moveGizmo = null, moveDrag = null;
+  let bomWin = null, cubeDrag = null;
 
   const setHint = (text) => { hintEl.textContent = text; };
   const setMessage = (node) => {
@@ -851,7 +882,7 @@ export function openCadViewerModal(options = {}) {
       bboxEl.textContent = formatBoundingBoxMm(model.bounds.size);
       applyColor(); // (las piezas que llegan ahora pueden traer colores)
       if (section.on) applySection(); // los límites cambian: el plano se recoloca
-      if (assembly && explodeFactor(explodeSlider.value) > 0) applyExplode(); // las piezas nuevas también se explosionan
+      if (assembly && (explodeFactor(explodeSlider.value) > 0 || manualMoves.size)) applyExplode(); // las piezas nuevas también se explosionan
       if (assembly) renderPartsTree();
       requestRender();
     } catch (e) {
@@ -871,9 +902,9 @@ export function openCadViewerModal(options = {}) {
     loadBuffer(getBuffer, name, size, meta, { forceTess: "normal" });
   }
 
-  function createControls() {
+  function createControls(up = cadUpVector(upAxis)) {
     const { THREE, OrbitControls } = engine;
-    camera.up.set(...cadUpVector(upAxis));
+    camera.up.set(...up);
     if (controls) controls.dispose();
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -926,7 +957,8 @@ export function openCadViewerModal(options = {}) {
       const d = camera.position.clone().sub(controls.target);
       dir = d.lengthSq() > 1e-12 ? d.normalize().toArray() : cadViewDirection("iso", upAxis);
     } else {
-      dir = cadViewDirection(name, upAxis);
+      dir = Array.isArray(name) ? name.slice() : cadViewDirection(name, upAxis); // v106: una dirección (esquinas y aristas del cubo) o el nombre de una vista
+      setViewUp(cadUpVector(upAxis)); // tras girar la vista 90º (↺ ↻) una vista nueva vuelve al «arriba» del modelo
       const up = cadUpVector(upAxis);
       if (Math.abs(dir[0] * up[0] + dir[1] * up[1] + dir[2] * up[2]) > 0.9999) { // mirando a lo largo del eje vertical: evita el cardán
         const front = cadViewDirection("front", upAxis);
@@ -944,8 +976,19 @@ export function openCadViewerModal(options = {}) {
     requestRender();
   }
 
+  /** El «arriba» de la cámara (OrbitControls lo fija al crearse: para cambiarlo se rehacen, conservando el punto al que se mira). */
+  function setViewUp(up) {
+    if (!camera || !controls) return;
+    if (Math.abs(camera.up.x - up[0]) + Math.abs(camera.up.y - up[1]) + Math.abs(camera.up.z - up[2]) < 1e-6) return;
+    const target = controls.target.clone();
+    createControls(up);
+    controls.target.copy(target);
+    controls.update();
+  }
+
   function resize() {
     if (!renderer) return;
+    if (bomWin && !bomBox.hidden) bomWin.fit();
     const w = Math.max(1, stage.clientWidth);
     const h = Math.max(1, stage.clientHeight);
     renderer.setSize(w, h);
@@ -1021,6 +1064,7 @@ export function openCadViewerModal(options = {}) {
     const moved = (controls ? controls.update() : false) || movedByMouse;
     if (dirty || moved) {
       dirty = false;
+      updateMoveGizmo();
       renderFrame();
       updateCube();
       updateOverlays();
@@ -1585,6 +1629,7 @@ export function openCadViewerModal(options = {}) {
     c.addEventListener("pointerleave", onPointerLeave);
     c.addEventListener("pointercancel", onPointerCancel);
     stage.addEventListener("pointerdown", onSectionDown, true); // en captura: la bolita del corte se agarra antes que el giro de la cámara
+    stage.addEventListener("pointerdown", onMoveDown, true); // v106: igual con las flechas de «↔ Separar»
     c.addEventListener("contextmenu", (e) => e.preventDefault()); // la pulsación larga del dedo no abre el menú del navegador
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => resize());
@@ -1676,7 +1721,7 @@ export function openCadViewerModal(options = {}) {
   function clickNote(hit) {
     if (!notesKey || !notesStore) return;
     if (!hit) { setHint("Nota: haz clic sobre la pieza, en el punto donde quieres dejarla."); return; }
-    if (model.exploded) { setHint("Para poner una nota vuelve el explosionado a 0 %: las notas van a la pieza en su sitio."); return; }
+    if (model.exploded) { setHint("Para poner una nota deja el explosionado a 0 % y las piezas en su sitio (↩ Todas): las notas van a la pieza en su sitio."); return; }
     const node = assembly ? nodeOfHit(hit) : null;
     const point = [hit.point.x, hit.point.y, hit.point.z].map((v) => Math.round(v * 1000) / 1000);
     noteDraft = { point, partName: node ? node.name : "", entry: addOverlay("cad-viewer-pin is-open", "+", point) };
@@ -1789,6 +1834,8 @@ export function openCadViewerModal(options = {}) {
   let bomMode = lsGet("chusy_cad_viewer_bom_mode") === "flat" ? "flat" : "levels";
   bomModeSel.value = bomMode;
   const bomOpenState = new Map(); // clave de fila → desplegada (lo que el usuario abrió o cerró a mano)
+  // v106: la ventana se arrastra por su cabecera y se redimensiona por los bordes (recuerda dónde la dejaste; doble clic en la cabecera la devuelve a su sitio)
+  bomWin = attachFloatingWindow(bomBox, { handle: bomBox.querySelector(".cad-bom__head"), bounds: () => ({ width: stage.clientWidth, height: stage.clientHeight }), storageKey: "chusy_cad_viewer_bom_rect", defaults: { width: 860 } });
   /** `getInfo` de la lista: medidas, volumen y fiabilidad de una pieza o de un subconjunto entero (todas sus mallas dibujadas). */
   function bomInfoFn() {
     const mass = cadMassOf(model, new Set(assembly.tree.root.all.filter((m) => builtCadMeshes(model).has(m))));
@@ -1833,7 +1880,7 @@ export function openCadViewerModal(options = {}) {
       nameTd.append(caret, document.createTextNode(r.name));
       cell(r.description || "", "cad-bom__desc");
       cell(r.qty, "is-num"); cell(fmtNum(r.dims[0], 1), "is-num"); cell(fmtNum(r.dims[1], 1), "is-num"); cell(fmtNum(r.dims[2], 1), "is-num");
-      cell(num(r.volumeCm3, 2), "is-num"); cell(num(r.unitKg, 3), "is-num"); cell(num(r.totalKg, 3), "is-num");
+      cell(num(r.unitKg, 3), "is-num"); // v106: sin «Vol. cm³» ni «kg total» (la copia y el CSV siguen llevándolos)
       tr.addEventListener("click", () => selectBomRow(r));
       tr.addEventListener("dblclick", () => { const n = bomRowNode(r); if (n && n.all.length) frameMeshes(new Set(n.all)); });
       bomBody.appendChild(tr);
@@ -1868,7 +1915,7 @@ export function openCadViewerModal(options = {}) {
     const data = currentBom();
     return data.mode === "flat" ? bomToText(data.rows, { sep, withWeight: !!density() }) : bomTreeToText(data.rows, { sep, withWeight: !!density() });
   }
-  function openBom() { if (!assembly || !model) return; syncMaterialUi(); bomBox.hidden = false; renderBom(); }
+  function openBom() { if (!assembly || !model) return; syncMaterialUi(); bomBox.hidden = false; if (bomWin) bomWin.fit(); renderBom(); }
 
   // --- v102 · Captura de imagen --------------------------------------------------------------------------------------------------------
   const capMenu = q("capture-menu"), capMsg = q("cap-msg");
@@ -1967,18 +2014,36 @@ export function openCadViewerModal(options = {}) {
   finderInput.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== finderInput) closeFinder(); }, 120));
 
   const helpBox = q("help-box");
+  // v106: en una tablet el botón enseña los GESTOS con los dedos (en un ordenador, los atajos de teclado); sigue lo último que se usó (dedo o ratón) y el enlace de abajo cambia a mano
+  let helpPointer = null, helpOverride = null;
+  const helpMode = () => helpOverride || (prefersGestureHelp({ coarse: isCoarsePointer(), lastPointerType: helpPointer }) ? "gestures" : "keys");
   function buildHelp() {
+    const mode = helpMode(), gestures = mode === "gestures";
     const groups = new Map();
-    SHORTCUTS.forEach((s) => { if (!groups.has(s.group)) groups.set(s.group, []); groups.get(s.group).push(s); });
+    (gestures ? GESTURES : SHORTCUTS).forEach((s) => { if (!groups.has(s.group)) groups.set(s.group, []); groups.get(s.group).push(s); });
     q("help-body").replaceChildren(...[...groups].map(([g, list]) => {
       const sec = el(`<section><h4></h4><dl></dl></section>`);
       sec.querySelector("h4").textContent = g;
       const dl = sec.querySelector("dl");
-      list.forEach((s) => { const dt = document.createElement("dt"); const kbd = document.createElement("kbd"); kbd.textContent = s.keys; dt.appendChild(kbd); const dd = document.createElement("dd"); dd.textContent = s.label; dl.append(dt, dd); });
+      list.forEach((s) => {
+        const dt = document.createElement("dt"); const kbd = document.createElement("kbd"); kbd.textContent = gestures ? s.icon : s.keys; dt.appendChild(kbd);
+        const dd = document.createElement("dd");
+        if (gestures) { const b = document.createElement("strong"); b.textContent = s.gesture; dd.append(b, document.createTextNode(` — ${s.label}`)); } else dd.textContent = s.label;
+        dl.append(dt, dd);
+      });
       return sec;
     }));
+    q("help-title").textContent = gestures ? "✋ Gestos con los dedos" : "⌨ Atajos de teclado";
+    helpBox.setAttribute("aria-label", gestures ? "Gestos con los dedos" : "Atajos de teclado");
+    const btn = q("help");
+    btn.textContent = gestures ? "✋ Gestos" : "⌨ Atajos";
+    btn.setAttribute("aria-label", gestures ? "Gestos con los dedos" : "Atajos de teclado");
+    btn.title = gestures ? "Los gestos con los dedos que puedes hacer en el visor" : "Atajos de teclado (?)";
+    q("help-swap").textContent = gestures ? "⌨ Ver los atajos de teclado" : "✋ Ver los gestos con los dedos";
   }
   buildHelp();
+  root.addEventListener("pointerdown", (ev) => { const t = ev.pointerType; if (t && t !== helpPointer) { helpPointer = t; helpOverride = null; buildHelp(); } }, true);
+  q("help-swap").addEventListener("click", () => { helpOverride = helpMode() === "gestures" ? "keys" : "gestures"; buildHelp(); });
   const toggleHelp = (force) => { helpBox.hidden = force === undefined ? !helpBox.hidden : !force; };
 
   /** Ejecuta la acción de un atajo (o de un botón equivalente). */
@@ -2002,6 +2067,7 @@ export function openCadViewerModal(options = {}) {
       case "measure": { const b = toolbar.querySelector('[data-mode="point-to-point"]'); if (b) b.click(); break; }
       case "note": { const b = toolbar.querySelector('[data-mode="note"]'); if (b) b.click(); break; }
       case "bom": clickIf("bom"); break;
+      case "move-selected": toggleMove(); break;
       case "help": toggleHelp(); break;
       default: break;
     }
@@ -2042,16 +2108,28 @@ export function openCadViewerModal(options = {}) {
     } else renderer.render(scene, camera);
   }
 
-  // --- v101 · Cubo de vistas ---------------------------------------------------------------------------------------------------------
-  const cubeScene = q("cube-scene");
+  // --- v101 · Cubo de vistas (v106: como el de Inventor: cada cara en 9 zonas —centro = cara, bordes = arista, esquinas = diagonal—, arrastrable y con flechas) --------
+  const cubeScene = q("cube-scene"), cubeBox = q("cube");
+  function isCoarsePointer() { try { return !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches); } catch { return false; } } // (función: la ayuda la usa antes de llegar aquí)
   function buildCube() {
+    const size = isCoarsePointer() ? CUBE_SIZE_TOUCH : CUBE_SIZE;
+    cubeBox.style.setProperty("--cube", `${size}px`);
     cubeScene.replaceChildren();
-    cubeFaces(upAxis).forEach((f) => {
-      const b = el(`<button type="button" class="cad-cube__face" data-cube-view="${f.view}" title="Vista ${f.label.toLowerCase()}"></button>`);
-      b.textContent = f.label;
-      b.style.transform = f.transform;
-      b.addEventListener("click", () => applyView(f.view));
-      cubeScene.appendChild(b);
+    const cells = cubeCells(upAxis);
+    cubeFaces(upAxis, size).forEach((f) => {
+      const low = f.label.toLowerCase();
+      const face = el(`<div class="cad-cube__face" data-cube-view="${f.view}" role="button" tabindex="0" title="Vista ${low}" aria-label="Vista ${low}"></div>`);
+      face.style.transform = f.transform;
+      cells.filter((c) => c.view === f.view).forEach((c) => {
+        const cell = document.createElement("span");
+        cell.className = `cad-cube__cell cad-cube__cell--${c.kind}`;
+        cell.dataset.cubeKey = c.key;
+        cell.dataset.cubeDir = c.dir.join(",");
+        cell.title = c.kind === "face" ? `Vista ${low}` : c.kind === "edge" ? `Vista de la arista: ${c.name}` : `Vista diagonal: ${c.name}`;
+        if (c.kind === "face") cell.textContent = f.label;
+        face.appendChild(cell);
+      });
+      cubeScene.appendChild(face);
     });
     updateCube();
   }
@@ -2061,7 +2139,82 @@ export function openCadViewerModal(options = {}) {
     camera.updateMatrixWorld();
     cubeScene.style.transform = cubeCameraTransform(camera.matrixWorld.clone().invert().elements);
   }
-  cubeScene.style.setProperty("--cube", `${CUBE_SIZE}px`);
+  const cameraAxes = () => { camera.updateMatrixWorld(); const e = camera.matrixWorld.elements; return { right: [e[0], e[1], e[2]], up: [e[4], e[5], e[6]] }; };
+  /** Gira la cámara alrededor del punto al que mira (arrastrar el cubo): igual que arrastrar sobre el 3D. */
+  function orbitByPixels(dx, dy) {
+    if (!model || !controls || !camera) return;
+    const { THREE } = engine;
+    const k = 0.02; // rad/px: arrastrar el ancho del cubo (~64 px) lo gira algo más de 70º
+    const off = camera.position.clone().sub(controls.target);
+    const dist = off.length() || 1;
+    const dir = orbitDirection(off.normalize().toArray(), camera.up.toArray(), -dx * k, dy * k);
+    camera.position.copy(controls.target).addScaledVector(new THREE.Vector3(...dir), dist);
+    controls.update();
+    requestRender();
+  }
+  /** ▲▼◀▶: pasa a la cara contigua en esa dirección (la cara del modelo que queda más hacia ese lado de la pantalla). */
+  function cubeArrow(side) {
+    if (!model || !camera) return;
+    const ax = cameraAxes();
+    applyView(adjacentFaceDirection(ax.right, ax.up, side));
+  }
+  /** ↺ ↻: gira la vista 90º alrededor de la línea de mirada (la cámara se queda donde está y cambia su «arriba»). */
+  function rollView(way) {
+    if (!model || !camera) return;
+    setViewUp(rolledUp(cameraAxes().right, way));
+    requestRender();
+  }
+  const dirOf = (text) => String(text).split(",").map(Number);
+  let cubeHotKey = null;
+  function setCubeHot(key) {
+    if (key === cubeHotKey) return;
+    cubeHotKey = key;
+    cubeScene.querySelectorAll(".is-hot").forEach((c) => c.classList.remove("is-hot"));
+    if (key) cubeScene.querySelectorAll(`[data-cube-key="${key}"]`).forEach((c) => c.classList.add("is-hot")); // la arista o la esquina se enciende en todas las caras que toca
+  }
+  function onCubeDown(ev) {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    const cell = ev.target.closest && ev.target.closest("[data-cube-dir]");
+    cubeDrag = { x: ev.clientX, y: ev.clientY, lx: ev.clientX, ly: ev.clientY, moved: false, dir: cell ? cell.dataset.cubeDir : null };
+    window.addEventListener("pointermove", onCubeMove);
+    window.addEventListener("pointerup", onCubeUp);
+    window.addEventListener("pointercancel", onCubeUp);
+    ev.preventDefault();
+  }
+  function onCubeMove(ev) {
+    if (!cubeDrag) return;
+    if (!cubeDrag.moved && Math.hypot(ev.clientX - cubeDrag.x, ev.clientY - cubeDrag.y) < 5) return;
+    cubeDrag.moved = true;
+    setCubeHot(null);
+    orbitByPixels(ev.clientX - cubeDrag.lx, ev.clientY - cubeDrag.ly);
+    cubeDrag.lx = ev.clientX; cubeDrag.ly = ev.clientY;
+  }
+  function onCubeUp() {
+    const d = cubeDrag;
+    if (!d) return;
+    cubeDrag = null;
+    window.removeEventListener("pointermove", onCubeMove);
+    window.removeEventListener("pointerup", onCubeUp);
+    window.removeEventListener("pointercancel", onCubeUp);
+    if (!d.moved && d.dir) applyView(dirOf(d.dir)); // un toque sin arrastrar: va a esa cara, arista o esquina
+  }
+  cubeScene.addEventListener("pointerdown", onCubeDown);
+  cubeScene.addEventListener("pointerover", (ev) => { const c = ev.target.closest && ev.target.closest("[data-cube-key]"); setCubeHot(c && !cubeDrag ? c.dataset.cubeKey : null); });
+  cubeScene.addEventListener("pointerleave", () => setCubeHot(null));
+  // Sin puntero (teclado, lector de pantalla): el clic (detail 0) elige igual; con ratón o dedo ya lo resolvió pointerup.
+  cubeScene.addEventListener("click", (ev) => {
+    if (ev.detail > 0) return;
+    const cell = ev.target.closest && ev.target.closest("[data-cube-dir]");
+    const face = ev.target.closest && ev.target.closest("[data-cube-view]");
+    if (cell) applyView(dirOf(cell.dataset.cubeDir)); else if (face) applyView(face.dataset.cubeView);
+  });
+  cubeScene.addEventListener("keydown", (ev) => {
+    const face = ev.target.closest && ev.target.closest("[data-cube-view]");
+    if (face && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); ev.stopPropagation(); applyView(face.dataset.cubeView); }
+  });
+  cubeBox.querySelectorAll("[data-cube-arrow]").forEach((b) => b.addEventListener("click", () => cubeArrow(b.dataset.cubeArrow)));
+  cubeBox.querySelectorAll("[data-cube-roll]").forEach((b) => b.addEventListener("click", () => rollView(b.dataset.cubeRoll)));
+  cubeBox.querySelector("[data-cube-home]").addEventListener("click", () => applyView("iso"));
 
   // --- v101 · Ratón 3D (SpaceMouse) ---------------------------------------------------------------------------------------------------
   const mouseBtn = q("spacemouse"), mouseCfgBtn = q("spacemouse-config"), mousePanel = q("mouse3d");
@@ -2318,6 +2471,7 @@ export function openCadViewerModal(options = {}) {
   /** Construye el árbol de piezas a partir del `root` del STEP; solo se enseña si hay al menos dos piezas. */
   function setupAssembly(result) {
     assembly = null;
+    manualMoves.clear(); closeMove(); // v106: un modelo nuevo no hereda lo separado del anterior
     const tree = buildAssemblyTree(result && result.root, { meshCount: ((result && result.meshes) || []).length, meshNames: ((result && result.meshes) || []).map((m) => m && m.name), info: result && result.info });
     const on = tree.partCount >= 2;
     root.querySelectorAll("[data-assembly]").forEach((b) => { b.hidden = !on; });
@@ -2427,7 +2581,8 @@ export function openCadViewerModal(options = {}) {
   }
 
   /** El resaltado azul de la pieza elegida y su ficha (nombre y medidas de su caja). */
-  function refreshSelection() {
+  function refreshSelection() { refreshSelectionCore(); syncMove(); }
+  function refreshSelectionCore() {
     if (assembly && assembly.highlight) { scene.remove(assembly.highlight); disposeObject3D(assembly.highlight); assembly.highlight = null; }
     const node = assembly && assembly.selected;
     selectionBox.hidden = !node;
@@ -2477,18 +2632,163 @@ export function openCadViewerModal(options = {}) {
     if (!model || !assembly) return;
     const f = explodeFactor(explodeSlider.value);
     explodeReadout.textContent = `${Math.round(f * 100)} %`;
-    if (f > 0 && !model.exploded && (measurements.length || pending)) {
+    if ((f > 0 || manualMoves.size) && !model.exploded && (measurements.length || pending)) {
       clearMeasurements();
       setHint("Se quitaron las medidas al explosionar (las posiciones cambian): vuelve a medir con el modelo en su sitio.");
     }
     const groups = assembly.tree.nodes.filter((n) => n.kind === "part").map((n) => ({ meshes: n.meshes }));
-    setCadExplode(model, computeExplodeOffsets(groups, cadSourceCenters(model), model.bounds.center, f));
+    const general = computeExplodeOffsets(groups, cadSourceCenters(model), model.bounds.center, f);
+    // v106: lo que se separó a mano (una pieza o un subconjunto) se suma al explosionado general, que puede estar a 0 %
+    setCadExplode(model, mergeOffsets(general, [...manualMoves.values()].map((m) => ({ meshes: m.node.all, offset: m.offset }))));
     invalidateGeometryCaches();
     refreshSelectionHighlight();
     if (notesData.length) renderNotes(); // los marcadores se esconden con el modelo explosionado
     updateCog && refreshMassIfOpen();
     requestRender();
   }
+
+  // --- v106 · Separar solo una pieza o un subconjunto (el resto se queda montado) ------------------------------------------------------------
+  // Se suma al explosionado general (que puede estar a 0 %): `manualMoves` guarda cuánto se ha separado cada nodo elegido y `applyExplode` lo junta todo.
+  const moveBox = q("move"), moveSlider = q("move-slider"), moveReadout = q("move-readout"), moveNameEl = q("move-name"), moveCountEl = q("move-count"), selMoveBtn = q("sel-move");
+  const MOVE_FIXED = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+  const MOVE_COLORS = { x: 0xe03131, y: 0x2f9e44, z: 0x1c7ed6, out: 0xf08c00 };
+  const moveNode = () => (assembly && assembly.selected) || null;
+  const moveOffsetOf = (node) => { const m = manualMoves.get(node.id); return m ? m.offset : [0, 0, 0]; };
+  /** El centro de la pieza o subconjunto EN SU SITIO (sin explosionar): de ahí sale la dirección «hacia fuera». */
+  function nodeRestCenter(node) {
+    const cs = cadSourceCenters(model);
+    const pts = node.all.map((m) => cs.get(m)).filter(Boolean);
+    return pts.length ? [0, 1, 2].map((i) => pts.reduce((a, pt) => a + pt[i], 0) / pts.length) : model.bounds.center.slice();
+  }
+  const moveAxis = (node, key) => (key === "out" ? radialDirection(nodeRestCenter(node), model.bounds.center, cadUpVector(upAxis)) : MOVE_FIXED[key]);
+  function setMoveOffset(node, offset) {
+    if (offset.some((v) => Math.abs(v) > 1e-9)) manualMoves.set(node.id, { node, offset }); else manualMoves.delete(node.id);
+    applyExplode();
+  }
+  function syncMoveUi(node) {
+    const range = moveRange(model.bounds.radius);
+    const t = componentAlong(moveOffsetOf(node), moveAxis(node, moveAxisMode));
+    moveSlider.value = String(Math.max(-100, Math.min(100, Math.round((t / range) * 100))));
+    moveReadout.textContent = `${fmtNum(t, 1)} mm ${moveAxisMode === "out" ? "hacia fuera" : `a lo largo del eje ${moveAxisMode.toUpperCase()}`}`;
+    moveBox.querySelectorAll("[data-move-axis]").forEach((b) => { const on = b.dataset.moveAxis === moveAxisMode; b.classList.toggle("is-active", on); b.setAttribute("aria-pressed", String(on)); });
+    const n = manualMoves.size;
+    moveCountEl.textContent = n ? `${n} ${n === 1 ? "pieza o subconjunto separado" : "piezas o subconjuntos separados"}` : "";
+  }
+  /** Las flechas de colores que se arrastran sobre la pieza: X rojo, Y verde, Z azul y «hacia fuera» naranja. */
+  function buildMoveGizmo() {
+    const { THREE } = engine;
+    const g = new THREE.Group();
+    g.renderOrder = 30;
+    const r = lastPointerType === "touch" ? 0.22 : 0.14; // el dedo necesita una zona de agarre más gruesa
+    Object.keys(MOVE_COLORS).forEach((key) => {
+      const arm = new THREE.Group();
+      arm.userData.axisKey = key;
+      const mat = new THREE.MeshBasicMaterial({ color: MOVE_COLORS[key], depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.78, 8), mat); shaft.position.y = 0.39;
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.26, 14), mat); head.position.y = 0.91;
+      const hit = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1.1, 6), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false })); hit.position.y = 0.55;
+      [shaft, head, hit].forEach((m) => { m.renderOrder = 30; m.userData.axisKey = key; arm.add(m); });
+      if (key !== "out") arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...MOVE_FIXED[key]));
+      g.add(arm);
+    });
+    return g;
+  }
+  /** Mantiene las flechas con el mismo tamaño en pantalla, vayas cerca o lejos. */
+  function updateMoveGizmo() {
+    if (!moveGizmo || !camera || !renderer) return;
+    const hPx = renderer.domElement.clientHeight || stage.clientHeight || 600;
+    const dist = camera.position.distanceTo(moveGizmo.position);
+    moveGizmo.scale.setScalar(Math.max(1e-6, unitsPerPx(dist, hPx) * (lastPointerType === "touch" ? 110 : 90)));
+  }
+  /** Pone al día el panel y las flechas con la pieza elegida (se llama cada vez que cambia la selección o se mueven las piezas). */
+  function syncMove() {
+    selMoveBtn.classList.toggle("is-active", moveOn);
+    selMoveBtn.setAttribute("aria-pressed", String(moveOn));
+    if (!moveOn) return;
+    const node = moveNode();
+    if (!node || !model || !engine) { closeMove(); return; }
+    if (!moveGizmo) { moveGizmo = buildMoveGizmo(); scene.add(moveGizmo); }
+    const bb = cadMeshesBounds(model, new Set(node.all));
+    if (bb) moveGizmo.position.set(...bb.min.map((v, i) => (v + bb.max[i]) / 2));
+    const out = moveGizmo.children.find((c) => c.userData.axisKey === "out");
+    if (out) out.quaternion.setFromUnitVectors(new engine.THREE.Vector3(0, 1, 0), new engine.THREE.Vector3(...moveAxis(node, "out")));
+    moveNameEl.textContent = node.name;
+    syncMoveUi(node);
+    updateMoveGizmo();
+    requestRender();
+  }
+  function closeMove() {
+    moveOn = false;
+    moveBox.hidden = true;
+    if (moveGizmo) { if (scene) scene.remove(moveGizmo); disposeObject3D(moveGizmo); moveGizmo = null; }
+    selMoveBtn.classList.remove("is-active");
+    selMoveBtn.setAttribute("aria-pressed", "false");
+    if (!closed && renderer) requestRender();
+  }
+  function toggleMove(force) {
+    const on = force === undefined ? !moveOn : force;
+    if (!on) { closeMove(); return; }
+    if (!assembly || !model) { setHint("Separar solo sirve en un ensamblaje (esta pieza no tiene varias)."); return; }
+    if (!moveNode()) { setHint("Elige primero la pieza o el subconjunto (un clic en el 3D o en la lista) y después pulsa ↔ Separar."); return; }
+    moveOn = true;
+    moveBox.hidden = false;
+    syncMove();
+  }
+  // arrastrar una flecha: la pieza (o el subconjunto) se mueve a lo largo de ese eje, siguiendo al puntero
+  function moveHit(ev) {
+    if (!moveOn || !moveGizmo || !camera || !raycaster) return null;
+    raycaster.setFromCamera(pointerNdc(ev), camera);
+    const hits = raycaster.intersectObject(moveGizmo, true);
+    return hits.length ? hits[0].object.userData.axisKey : null;
+  }
+  const moveParam = (ev) => {
+    raycaster.setFromCamera(pointerNdc(ev), camera);
+    const o = raycaster.ray.origin, d = raycaster.ray.direction;
+    return closestParamOnAxis([o.x, o.y, o.z], [d.x, d.y, d.z], moveDrag.origin, moveDrag.axis);
+  };
+  function onMoveDown(ev) {
+    if (ev.button !== 0) return;
+    const key = moveHit(ev), node = moveNode();
+    if (!key || !node) return;
+    ev.stopPropagation(); // (en captura: el giro de la cámara y los clics de medida no se enteran)
+    ev.preventDefault();
+    moveDrag = { node, axis: moveAxis(node, key), origin: moveGizmo.position.toArray(), offset0: moveOffsetOf(node).slice(), s0: 0 };
+    moveDrag.s0 = moveParam(ev) || 0;
+    moveAxisMode = key;
+    syncMoveUi(node);
+    if (controls) controls.enabled = false;
+    renderer.domElement.style.cursor = "grabbing";
+    try { renderer.domElement.setPointerCapture(ev.pointerId); } catch (e) { /* sin captura: el movimiento sigue por window */ }
+    window.addEventListener("pointermove", onMoveDragMove);
+    window.addEventListener("pointerup", onMoveUp);
+    window.addEventListener("pointercancel", onMoveUp);
+  }
+  function onMoveDragMove(ev) {
+    if (!moveDrag) return;
+    const s = moveParam(ev);
+    if (s === null) return;
+    const t0 = componentAlong(moveDrag.offset0, moveDrag.axis);
+    setMoveOffset(moveDrag.node, offsetAlongAxis(moveDrag.offset0, moveDrag.axis, t0 + (s - moveDrag.s0)));
+  }
+  function onMoveUp() {
+    if (!moveDrag) return;
+    moveDrag = null;
+    if (controls) controls.enabled = true;
+    window.removeEventListener("pointermove", onMoveDragMove);
+    window.removeEventListener("pointerup", onMoveUp);
+    window.removeEventListener("pointercancel", onMoveUp);
+    updateMeasureCursor();
+  }
+  moveBox.querySelectorAll("[data-move-axis]").forEach((b) => b.addEventListener("click", () => { moveAxisMode = b.dataset.moveAxis; const n = moveNode(); if (n && model) syncMoveUi(n); }));
+  moveSlider.addEventListener("input", () => {
+    const n = moveNode();
+    if (!n || !model) return;
+    setMoveOffset(n, offsetAlongAxis(moveOffsetOf(n), moveAxis(n, moveAxisMode), (Number(moveSlider.value) / 100) * moveRange(model.bounds.radius)));
+  });
+  q("move-close").addEventListener("click", () => closeMove());
+  q("move-reset-one").addEventListener("click", () => { const n = moveNode(); if (n && manualMoves.has(n.id)) { manualMoves.delete(n.id); applyExplode(); } });
+  q("move-reset-all").addEventListener("click", () => { if (manualMoves.size) { manualMoves.clear(); applyExplode(); } });
+  selMoveBtn.addEventListener("click", () => toggleMove());
 
   function renderPartsTree() {
     if (!assembly || !model) return;
@@ -2572,7 +2872,10 @@ export function openCadViewerModal(options = {}) {
       c.removeEventListener("pointercancel", onPointerCancel);
     }
     stage.removeEventListener("pointerdown", onSectionDown, true);
+    stage.removeEventListener("pointerdown", onMoveDown, true);
     onSectionUp();
+    onMoveUp(); closeMove(); manualMoves.clear();
+    onCubeUp(); window.removeEventListener("pointermove", onCubeMove);
     hideTip();
     stopNotes();
     if (aoPass) { aoPass.dispose(); aoPass = null; }
@@ -2640,6 +2943,7 @@ export function openCadViewerModal(options = {}) {
     window.removeEventListener("pagehide", onPageHide);
     finishReading(); // cerrar el visor a propósito (aunque se esté leyendo) tampoco cuenta como cierre por memoria
     disposeScene();
+    if (bomWin) { bomWin.dispose(); bomWin = null; } // (solo al cerrar: disposeScene también se llama al cargar otra pieza y la ventana sigue)
     root.remove();
     if (active && active.root === root) active = null;
   }
@@ -2664,6 +2968,7 @@ export function openCadViewerModal(options = {}) {
     if (!bomBox.hidden) { bomBox.hidden = true; return; }
     if (!capMenu.hidden) { toggleCapture(false); return; }
     if (!finderBox.hidden) { closeFinder(); return; }
+    if (moveOn) { closeMove(); return; }
     if (pending) { cancelPending(); refreshHint(); return; }
     if (mode !== "none") { setMode(mode); return; }
     if (assembly && assembly.selected) { selectNode(null); return; }

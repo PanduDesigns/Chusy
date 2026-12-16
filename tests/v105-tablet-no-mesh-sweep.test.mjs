@@ -146,7 +146,7 @@ const click = (el) => el.dispatchEvent(new window.MouseEvent("click", { bubbles:
   clearBody();
 }
 
-check("README, novedades y versión de la v105", (() => { const rd = read("README.md"); return /\(v105\)|v105/.test(rd) && /v104 → v105 \(Chusy-105\.zip\)/.test(rd) && JSON.parse(read("package.json")).version === "105.0.0" && read("js/whats-new.js").includes("id: 105,"); })());
+check("README, novedades y versión de la v105", (() => { const rd = read("README.md"); return /\(v105\)|v105/.test(rd) && /v104 → v105 \(Chusy-105\.zip\)/.test(rd) && parseInt(JSON.parse(read("package.json")).version, 10) >= 105 && read("js/whats-new.js").includes("id: 105,"); })());
 check("tests/run-all.mjs menciona la v105", /v105/.test(read("tests/run-all.mjs")));
 
 // ================================================================ el barrido de la v104 no se salta por el «reciente» de la v103

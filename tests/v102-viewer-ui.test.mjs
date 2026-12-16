@@ -137,7 +137,7 @@ if (THREE && occt) {
   click(ui("bom")); await tick(20);
   ui("bom-mode").value = "flat"; ui("bom-mode").dispatchEvent(new window.Event("change", { bubbles: true })); await tick(10); // v103: la lista abre por niveles; estas comprobaciones son de la lista plana de la v102
   const bomRows = () => $$("tr", ui("bom-body"));
-  check("«Lista de piezas»: una línea por pieza distinta (62), con cantidad, caja ordenada y peso (acero), y un resumen con los kg", ui("bom-box").hidden === false && bomRows().length === 62 && $$("td", bomRows()[0]).length === 10 && /62 líneas · 62 piezas · [\d.,]+ kg/.test(ui("bom-summary").textContent), ui("bom-summary").textContent);
+  check("«Lista de piezas»: una línea por pieza distinta (62), con cantidad, caja ordenada y peso (acero), y un resumen con los kg", ui("bom-box").hidden === false && bomRows().length === 62 && $$("td", bomRows()[0]).length === 8 && /62 líneas · 62 piezas · [\d.,]+ kg/.test(ui("bom-summary").textContent), ui("bom-summary").textContent);
   const firstDims = $$("td", bomRows()[0]).slice(4, 7).map((c) => Number(c.textContent.replace(",", ".")));
   check("…las medidas salen ordenadas de mayor a menor", firstDims[0] >= firstDims[1] && firstDims[1] >= firstDims[2]);
   click(ui("bom-copy")); await tick(10);

@@ -248,7 +248,7 @@ const click = (el) => el.dispatchEvent(new window.MouseEvent("click", { bubbles:
   click(ui("bom")); await tick(20);
   const bomRows = () => $$("tr", ui("bom-body"));
   const cells = (tr) => $$("td", tr).map((c) => c.textContent);
-  check("la lista abre «Por niveles»: 10 columnas, con la descripción, y el subconjunto como fila", ui("bom-box").hidden === false && ui("bom-mode").value === "levels" && $$("thead th", ui("bom-box")).length === 10 && $$("thead th", ui("bom-box"))[2].textContent === "Descripción" && bomRows().some((tr) => /SUB-Bastidor/.test(cells(tr)[1]) && cells(tr)[2] === "Bastidor soldado"), bomRows().length);
+  check("la lista abre «Por niveles»: 8 columnas (v106: sin Vol. cm³ ni kg total), con la descripción, y el subconjunto como fila", ui("bom-box").hidden === false && ui("bom-mode").value === "levels" && $$("thead th", ui("bom-box")).length === 8 && $$("thead th", ui("bom-box"))[2].textContent === "Descripción" && bomRows().some((tr) => /SUB-Bastidor/.test(cells(tr)[1]) && cells(tr)[2] === "Bastidor soldado"), bomRows().length);
   const basRow = () => bomRows().find((tr) => /SUB-Bastidor/.test(cells(tr)[1]));
   check("el subconjunto lleva ▾ y sus piezas debajo (sangradas, con numeración 1.1, 1.1.1…)", $(".cad-bom__caret", basRow()).textContent === "▾" && bomRows().some((tr) => /Soporte-02/.test(cells(tr)[1]) && /^\d+\.1\.\d+$/.test(cells(tr)[0])), bomRows().length);
   const before = bomRows().length;
