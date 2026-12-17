@@ -7,8 +7,9 @@
 //   resizeWindowRect(rect, edge, dx, dy, bounds, opts)    →  el rectángulo tras arrastrar un borde o esquina (`n`, `s`, `e`, `w`, `ne`, `nw`, `se`, `sw`)
 //   parseWindowRect(text)                                 →  lo guardado en localStorage (JSON) o null si no vale
 // Con DOM:
-//   attachFloatingWindow(box, { handle, bounds, storageKey, onChange, ignore })  →  { reset, fit, dispose }
-//       `box` es la ventana (position: absolute dentro de `bounds()`), `handle` la barra por la que se agarra. Añade los ocho agarres de tamaño.
+//   attachFloatingWindow(box, { handle, bounds, storageKey, onChange, ignore, defaultRect })  →  { reset, fit, dispose }
+//       `box` es la ventana (position: fixed; v107: se mueve por toda la pantalla, `bounds()` es la ventana del navegador), `handle` la barra por la que se agarra.
+//       `defaultRect()` (opcional) da el sitio de partida, en las mismas coordenadas. Añade los ocho agarres de tamaño.
 //       Se recuerda la posición y el tamaño (en localStorage) y se reencajan al cambiar el tamaño del visor. Llama a `fit()` al enseñarla (aún no se ha colocado).
 //       Doble clic en la barra: vuelve a su sitio de siempre.
 // ============================================================================
@@ -54,7 +55,7 @@ export function parseWindowRect(text) {
   return null;
 }
 
-export function attachFloatingWindow(box, { handle, bounds, storageKey = null, onChange = null, ignore = "button, select, input, label, a, textarea", defaults = {} } = {}) {
+export function attachFloatingWindow(box, { handle, bounds, storageKey = null, onChange = null, ignore = "button, select, input, label, a, textarea", defaults = {}, defaultRect = null } = {}) {
   const read = () => { const b = bounds ? bounds() : null; return b && b.width > 0 && b.height > 0 ? { width: b.width, height: b.height } : { width: 1000, height: 700 }; };
   let rect = null, custom = false; // `custom`: la persona la ha movido o redimensionado (si no, sigue pegada a la derecha aunque cambie el visor)
   const apply = (r) => {
@@ -69,10 +70,12 @@ export function attachFloatingWindow(box, { handle, bounds, storageKey = null, o
     let saved = null;
     if (storageKey) { try { saved = parseWindowRect(localStorage.getItem(storageKey)); } catch { /* sin almacenamiento */ } }
     custom = !!saved;
-    return saved ? clampWindowRect(saved, read()) : defaultWindowRect(read(), defaults);
+    return saved ? clampWindowRect(saved, read()) : home();
   };
-  const fit = () => { if (!rect) apply(initial()); else apply(custom ? clampWindowRect(rect, read()) : defaultWindowRect(read(), defaults)); };
-  const reset = () => { custom = false; if (storageKey) { try { localStorage.removeItem(storageKey); } catch { /* sin almacenamiento */ } } apply(defaultWindowRect(read(), defaults)); };
+  // v107: el sitio «de siempre» puede venir de fuera (`defaultRect`): la ventana se mueve por TODA la pantalla, pero sale pegada al borde del visor
+  const home = () => clampWindowRect(defaultRect ? defaultRect() : defaultWindowRect(read(), defaults), read());
+  const fit = () => { if (!rect) apply(initial()); else apply(custom ? clampWindowRect(rect, read()) : home()); };
+  const reset = () => { custom = false; if (storageKey) { try { localStorage.removeItem(storageKey); } catch { /* sin almacenamiento */ } } apply(home()); };
 
   box.classList.add("is-floating");
   WINDOW_EDGES.forEach((edge) => {

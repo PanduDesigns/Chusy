@@ -41,7 +41,7 @@ import { buildAssemblyTree, nodeVisibility, nodeGhost, hideToggled, ghostToggled
 import { scanStepInfo } from "../cad-step-info.js";
 import { computeExplodeOffsets, explodeFactor, radialDirection, componentAlong, offsetAlongAxis, mergeOffsets, moveRange } from "../cad-explode.js";
 import { cubeFaces, cubeCells, cubeCameraTransform, CUBE_SIZE, CUBE_SIZE_TOUCH, adjacentFaceDirection, orbitDirection, rolledUp } from "../cad-cube.js";
-import { attachFloatingWindow } from "../floating-window.js";
+import { attachFloatingWindow, defaultWindowRect } from "../floating-window.js";
 import { MASS_MATERIALS, materialDensity, massKg, fmtNum } from "../cad-mass.js";
 import { buildBomRows, bomTotals, bomToText, buildBomTree, flattenBomTree, bomTreeTotals, bomTreeToText } from "../cad-bom.js";
 import { composeCapture, canvasToBlob, captureFileName, copyImageToClipboard, downloadBlob } from "../cad-capture.js";
@@ -1835,7 +1835,16 @@ export function openCadViewerModal(options = {}) {
   bomModeSel.value = bomMode;
   const bomOpenState = new Map(); // clave de fila → desplegada (lo que el usuario abrió o cerró a mano)
   // v106: la ventana se arrastra por su cabecera y se redimensiona por los bordes (recuerda dónde la dejaste; doble clic en la cabecera la devuelve a su sitio)
-  bomWin = attachFloatingWindow(bomBox, { handle: bomBox.querySelector(".cad-bom__head"), bounds: () => ({ width: stage.clientWidth, height: stage.clientHeight }), storageKey: "chusy_cad_viewer_bom_rect", defaults: { width: 860 } });
+  // v107: ya no va anclada al recuadro del 3D: es una ventana suelta (position: fixed) que se mueve por toda la pantalla; sale pegada a la derecha del visor, como antes
+  bomWin = attachFloatingWindow(bomBox, {
+    handle: bomBox.querySelector(".cad-bom__head"), storageKey: "chusy_cad_viewer_bom_rect_v107", defaults: { width: 860 },
+    bounds: () => ({ width: window.innerWidth, height: window.innerHeight }),
+    defaultRect: () => {
+      const r = stage.getBoundingClientRect();
+      const home = defaultWindowRect({ width: stage.clientWidth, height: stage.clientHeight }, { width: 860 });
+      return { ...home, left: home.left + (r.left || 0), top: home.top + (r.top || 0) };
+    },
+  });
   /** `getInfo` de la lista: medidas, volumen y fiabilidad de una pieza o de un subconjunto entero (todas sus mallas dibujadas). */
   function bomInfoFn() {
     const mass = cadMassOf(model, new Set(assembly.tree.root.all.filter((m) => builtCadMeshes(model).has(m))));

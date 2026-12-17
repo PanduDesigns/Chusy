@@ -768,7 +768,7 @@ textarea.modal__title-input {
 .cad-bom__caret:disabled { cursor: default; opacity: 0; }
 
 /* ---- v106 · Visor 3D: ventana de la lista de materiales movible y redimensionable, panel «Separar» y ayuda de gestos ---- */
-.cad-bom.is-floating { min-width: 320px; min-height: 180px; overflow: hidden; }
+.cad-bom.is-floating { position: fixed; z-index: 12; min-width: 320px; min-height: 180px; overflow: hidden; } /* v107: fija a la pantalla (no al recuadro del 3D): el visor la recorta ya no */
 .cad-bom.is-floating .cad-bom__head { cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
 .cad-bom.is-floating .cad-bom__head select, .cad-bom.is-floating .cad-bom__head label { cursor: auto; }
 .cad-bom.is-dragging { user-select: none; -webkit-user-select: none; box-shadow: 0 10px 34px rgba(0, 0, 0, 0.45); }
@@ -804,3 +804,10 @@ textarea.modal__title-input {
 .cad-help__foot { display: flex; justify-content: flex-end; margin-top: 10px; }
 .cad-help__body dd strong { color: var(--color-text-hi); font-weight: 600; }
 .cad-selection__actions .cad-viewer-btn.is-active { color: #fff; background: #e8590c; border-color: #e8590c; }
+
+/* ---- v107 · «Abrir Ubicación» en la cabecera de la tarea/oferta, junto a la negrita ---- */
+.modal__head-location { flex-shrink: 0; display: inline-flex; }
+.modal__head-location[hidden] { display: none; }
+.modal__header--multiline > .modal__head-location { margin-top: 2.5px; }
+.open-location-btn--head { height: 26px; padding: 0 9px; font-size: 12px; white-space: nowrap; }
+@media (max-width: 520px) { .open-location-btn--head { padding: 0 7px; } }

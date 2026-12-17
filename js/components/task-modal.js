@@ -116,7 +116,7 @@ import { defaultSectorOf } from "../departments.js";
 import { getWorkCalendar } from "../data/work-calendar.js";
 import { describeDay, nextWorkingDay, dateKey, formatDayMonth } from "../work-calendar.js";
 import { createOpenLocationButton, createSuggestLocationControls } from "./open-location.js";
-import { localFolderName } from "../location.js";
+import { localFolderName, hasLocation, projectLocation } from "../location.js";
 import {
   upsertTag, TAG_COLOR_PALETTE, tagKey, tagEntryMatches, holdTagId, releaseHeldTags, renameOrMergeTagEverywhere, deleteTagEverywhere,
   countTagUsageMap, loadTasksForTags, planTagRename,
@@ -248,6 +248,7 @@ export function openTaskModal({
   // v70: el ID de la oferta (null = todavía sin ID) y si se lo ha dado ESTA apertura del
   // modal a una oferta que ya existía sin él (entonces hay que guardarlo con «Aceptar»).
   let offerCode = null;
+  let headLocation = null; // v107: el botón «Abrir Ubicación» de la cabecera (se crea al pintar los campos)
   let offerCodeAssignedHere = false;
   // v75: la carpeta de Drive de esta oferta (`driveFolderId`: la que ya tenía anotada al abrir, o la que
   // se ha creado al subir el primer archivo en esta apertura) y con qué nombre se creó/renombró, para
@@ -367,6 +368,7 @@ export function openTaskModal({
           <button class="task-row__check${draft.isComplete ? " is-checked" : ""}" id="t-complete" title="Marcar como completada" style="width:22px;height:22px;">${draft.isComplete ? "✓" : ""}</button>
           <textarea class="modal__title-input" id="t-title" rows="1" spellcheck="true" aria-label="Título" placeholder="Título de la ${offersProject() ? "oferta" : "tarea"}">${escapeHtml(draft.title)}</textarea>
           <button type="button" class="modal__title-bold-btn" id="t-title-bold" title="Negrita: selecciona texto del título y pulsa (o Ctrl/Cmd+B)">B</button>
+          <span class="modal__head-location" id="t-location-slot" hidden></span>
           <span id="t-code-slot"></span>
           <button class="modal__close" id="t-close">✕</button>
         </div>
@@ -682,6 +684,35 @@ export function openTaskModal({
   // edita — se vuelve a pintar cada vez que la lista de proyectos cambia,
   // para que añadir/quitar un proyecto muestre/oculte sus campos al
   // momento sin tener que cerrar y reabrir la tarea.
+  // v107 · «📂 Abrir Ubicación» arriba, en la cabecera, junto al botón de negrita (antes estaba junto a la casilla Ubicación de la oferta).
+  // Oferta: abre lo que haya escrito en su Ubicación en ese momento (aunque no esté guardada). Tarea de otro proyecto: abre la Ubicación de las
+  // Propiedades de su proyecto (la primera que tenga) y, si no hay ninguna, el botón no aparece.
+  function headLocationValue() {
+    const offers = offersProject();
+    if (offers) {
+      const def = findOfferLocationField(offers);
+      if (!def) return "";
+      const input = overlay.querySelector("[data-open-location-input]");
+      return input ? input.value : String(draft.customFields[def.id] ?? "");
+    }
+    for (const pid of draft.projectIds) {
+      const loc = projectLocation(projects.find((p) => p.id === pid));
+      if (hasLocation(loc)) return loc;
+    }
+    return "";
+  }
+  function refreshHeadLocation() {
+    const slot = overlay.querySelector("#t-location-slot");
+    if (!slot) return;
+    if (!headLocation) {
+      headLocation = createOpenLocationButton({ getValue: headLocationValue, getCode: () => (offersProject() ? offerCode : ""), compact: true });
+      headLocation.el.classList.add("open-location-btn--head");
+      slot.appendChild(headLocation.el);
+    }
+    headLocation.refresh();
+    slot.hidden = !offersProject() && !hasLocation(headLocationValue());
+  }
+
   function renderCustomFields() {
     const mount = overlay.querySelector("#t-customfields");
     const projectFieldDefs = draft.projectIds
@@ -706,9 +737,8 @@ export function openTaskModal({
       <div class="field">
         <span class="field__label-row">
           <span class="field__label">${escapeHtml(f.name)}</span>
-          <span class="field__label-action" data-open-location-slot></span>
         </span>
-        <input class="field__input" type="text" data-custom-field="${f.id}" value="${escapeHtml(draft.customFields[f.id] ?? "")}" placeholder="${escapeHtml(offerCode ? `Carpeta sugerida: ${localFolderName(offerCode, plainTitleText(draft.title))}` : "Escribe…")}">
+        <input class="field__input" type="text" data-open-location-input data-custom-field="${f.id}" value="${escapeHtml(draft.customFields[f.id] ?? "")}" placeholder="${escapeHtml(offerCode ? `Carpeta sugerida: ${localFolderName(offerCode, plainTitleText(draft.title))}` : "Escribe…")}">
       </div>` : `
       <label class="field">
         <span class="field__label">${escapeHtml(f.name)}${f.isPersonalField ? ` <span style="color:var(--color-text-faint);font-weight:400;">· personal</span>` : ""}</span>
@@ -746,13 +776,11 @@ export function openTaskModal({
     // v60: el botón actúa sobre lo que haya escrito en la casilla EN ESE
     // MOMENTO (aunque la oferta no se haya guardado todavía) y se deshabilita
     // mientras esté vacía.
-    const locationSlot = mount.querySelector("[data-open-location-slot]");
-    if (locationSlot) {
-      const locationInput = locationSlot.closest(".field").querySelector("input");
-      const openButton = createOpenLocationButton({ getValue: () => locationInput.value, getCode: () => offerCode, compact: true });
-      locationSlot.appendChild(openButton.el);
-      locationInput.addEventListener("input", openButton.refresh);
-      locationInput.addEventListener("change", openButton.refresh);
+    refreshHeadLocation(); // v107: el botón «Abrir Ubicación» vive ahora en la cabecera (junto a la negrita)
+    const locationInput = mount.querySelector("[data-open-location-input]");
+    if (locationInput) {
+      locationInput.addEventListener("input", refreshHeadLocation);
+      locationInput.addEventListener("change", refreshHeadLocation);
       // v81: «Asignar carpeta sugerida» (ruta raíz recordada + ID + título de la oferta) bajo la casilla vacía.
       const suggest = createSuggestLocationControls({ input: locationInput, getCode: () => offerCode, getName: () => plainTitleText(draft.title) });
       locationInput.insertAdjacentElement("afterend", suggest.el);
@@ -809,6 +837,7 @@ export function openTaskModal({
 
   /** El ID de la oferta en la cabecera (solo si la tarea es una oferta): se copia con un clic; sin ID todavía, un aviso de cuándo lo tendrá. */
   function renderCodeChip() {
+    refreshHeadLocation(); // (el ID de la oferta cambia el aviso del botón de la cabecera)
     const slot = overlay.querySelector("#t-code-slot");
     if (!slot) return;
     if (!offersProject()) { slot.innerHTML = ""; return; }

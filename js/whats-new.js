@@ -25,6 +25,15 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 107,
+    date: "2026-12-16",
+    title: "Lista de materiales como ventana suelta y «Abrir Ubicación» en la cabecera",
+    items: [
+      "La ventana de la lista de materiales del visor 3D ya no está anclada al recuadro del 3D: es una ventana suelta que se mueve y se redimensiona por toda la pantalla (sigue saliendo pegada a la derecha del visor y recuerda dónde la dejaste).",
+      "En las tareas y en las ofertas, el botón «📂 Abrir Ubicación» sube a la cabecera, junto al botón de negrita, para tenerlo más a mano. En una oferta abre lo que haya escrito en su Ubicación; en una tarea, la Ubicación del proyecto (si la tiene).",
+    ],
+  },
+  {
     id: 106,
     date: "2026-12-16",
     title: "Visor 3D: cubo de vistas como el de Inventor, separar solo una pieza, lista de materiales movible y gestos",

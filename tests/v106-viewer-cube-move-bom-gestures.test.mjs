@@ -23,6 +23,9 @@ const nearArr = (a, b, e = 1e-6) => a.length === b.length && a.every((v, i) => n
 globalThis.__fb = { collections: {}, sets: [], hooks: {}, updates: [], deletes: [] };
 Object.defineProperty(window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return 1000; } });
 Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurable: true, get() { return 800; } });
+// v107: la lista de materiales se mueve por toda la pantalla (la ventana del navegador), no por el recuadro del 3D
+Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1000 });
+Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 800 });
 
 const cube = await import("../js/cad-cube.js");
 const exp = await import("../js/cad-explode.js");
@@ -134,7 +137,7 @@ if (THREE && occt) {
   const allPos = () => meshes().map((m) => Float32Array.from(m.geometry.getAttribute("position").array));
   const changed = (a, b) => { let n = 0, t = 0; a.forEach((arr, i) => { for (let k = 0; k < arr.length; k++) { t++; if (Math.abs(arr[k] - b[i][k]) > 1e-4) n++; } }); return { n, t }; };
   const text = (el) => (el ? el.textContent : "");
-  ["chusy_cad_viewer_bom_rect", "chusy_cad_viewer_projection"].forEach((k) => localStorage.removeItem(k));
+  ["chusy_cad_viewer_bom_rect_v107", "chusy_cad_viewer_projection"].forEach((k) => localStorage.removeItem(k));
 
   // ------------------------------------------------ cubo
   let h = await open({ file: fileOf("ensamblaje") });
@@ -311,7 +314,7 @@ if (THREE && occt) {
   window.dispatchEvent(mkPtr("pointermove", 300, 40));
   check("arrastrar la cabecera mueve la ventana (mientras se arrastra lleva la clase y no cambia de tamaño; ocupa casi todo el alto, así que solo baja lo que le queda)", box.classList.contains("is-dragging") && box.style.left === "226px" && box.style.top === "24px" && box.style.width === "660px");
   window.dispatchEvent(mkPtr("pointerup", 300, 40));
-  eq("al soltar se queda ahí y se recuerda", [box.classList.contains("is-dragging"), JSON.parse(localStorage.getItem("chusy_cad_viewer_bom_rect"))], [false, { left: 226, top: 24, width: 660, height: 772 }]);
+  eq("al soltar se queda ahí y se recuerda", [box.classList.contains("is-dragging"), JSON.parse(localStorage.getItem("chusy_cad_viewer_bom_rect_v107"))], [false, { left: 226, top: 24, width: 660, height: 772 }]);
   window.dispatchEvent(mkPtr("pointermove", 0, 0));
   check("tras soltar, el puntero ya no la arrastra", box.style.left === "226px");
   $("strong", head).dispatchEvent(mkPtr("pointerdown", 400, 400));
@@ -335,7 +338,7 @@ if (THREE && occt) {
   click(ui("bom")); await tick(20);
   check("se vuelve a abrir donde se dejó (misma posición y tamaño)", ui("bom-box").hidden === false && box.style.left === "0px" && box.style.width === "320px");
   head.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true }));
-  check("doble clic en la cabecera la devuelve a su sitio de siempre y olvida lo guardado", box.style.left === "326px" && box.style.width === "660px" && localStorage.getItem("chusy_cad_viewer_bom_rect") === null);
+  check("doble clic en la cabecera la devuelve a su sitio de siempre y olvida lo guardado", box.style.left === "326px" && box.style.width === "660px" && localStorage.getItem("chusy_cad_viewer_bom_rect_v107") === null);
   // la fila sigue eligiendo en el 3D y no se pierde nada de la copia
   click($$("tr", ui("bom-body"))[3]); await tick(10);
   check("las filas siguen eligiendo la pieza en el 3D", ui("selection").hidden === false);
@@ -351,7 +354,7 @@ if (THREE && occt) {
   click(ui("bom")); await tick(20);
   check("al abrir OTRA pieza la ventana sale donde la dejaste", ui("bom-box").style.left === "306px" && ui("bom-box").style.top === "28px", [ui("bom-box").style.left, ui("bom-box").style.top]);
   key("Escape"); await tick(5);
-  localStorage.removeItem("chusy_cad_viewer_bom_rect");
+  localStorage.removeItem("chusy_cad_viewer_bom_rect_v107");
   h.close(); clearBody();
 
   // ------------------------------------------------ ayuda: atajos de teclado o gestos con los dedos
@@ -386,9 +389,10 @@ if (THREE && occt) {
 // ================================================================ 3) entrega
 {
   const pkg = JSON.parse(read("package.json"));
-  eq("package.json: versión 106.0.0", pkg.version, "106.0.0");
+  check("package.json: versión 106 o posterior", parseInt(pkg.version, 10) >= 106, pkg.version);
   const html = read("index.html");
-  check("index.html: los 15 <link> con ?v=106 y ninguno con otra versión", (html.match(/\?v=106"/g) || []).length === 15 && !/\.css\?v=(?!106)\d+/.test(html));
+  const vs = [...html.matchAll(/\?v=(\d+)"/g)].map((m) => Number(m[1]));
+  check("index.html: los 15 <link> con ?v= de la misma versión (≥ 106)", vs.length === 15 && new Set(vs).size === 1 && vs[0] >= 106, vs);
   const wn = read("js/whats-new.js");
   check("Novedades: entrada id 106 (la más reciente) con el cubo, separar piezas, la lista y los gestos", /id: 106,/.test(wn) && wn.indexOf("id: 106,") < wn.indexOf("id: 105,") && /cubo/i.test(wn.slice(wn.indexOf("id: 106,"), wn.indexOf("id: 105,"))) && /Separar/.test(wn.slice(wn.indexOf("id: 106,"), wn.indexOf("id: 105,"))) && /[Gg]estos/.test(wn.slice(wn.indexOf("id: 106,"), wn.indexOf("id: 105,"))));
   const readme = read("README.md");
