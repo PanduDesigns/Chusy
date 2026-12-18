@@ -109,7 +109,7 @@ export function restoreSidebarScroll(container, snapshot) {
   });
 }
 
-export function renderSidebar(container, { projects, currentProjectId, isMyTasksActive, isTimelineActive, isArchiveActive, isTrashActive, myTasksCount, showOrders, isOrdersActive, ordersPendingCount, onSelectOrders, showPartsViewer, isPartsViewerActive, onSelectPartsViewer, userProfile, isCollapsed, onToggleCollapse, isNavCollapsed, onToggleNav, sectorFilter, onSectorFilterChange, onSelectProject, onSelectMyTasks, onSelectTimeline, onSelectArchive, onSelectTrash, onSelectMetrics, onCreateProject, onOpenSearch, onOpenAccount, onOpenWhatsNew, onOpenTeamAdmin, onOpenDepartmentAccess, onOpenWorkCalendar, onOpenOutlookBridge, onOpenDriveStorage, onOpenAsanaImport, onOpenQuickCreateAdmin, onOpenProjectProperties, onLogout }) {
+export function renderSidebar(container, { projects, currentProjectId, isMyTasksActive, isTimelineActive, isArchiveActive, isTrashActive, myTasksCount, showOrders, isOrdersActive, ordersPendingCount, onSelectOrders, showPartsViewer, isPartsViewerActive, onSelectPartsViewer, userProfile, isCollapsed, onToggleCollapse, isNavCollapsed, onToggleNav, sectorFilter, onSectorFilterChange, onSelectProject, onSelectMyTasks, onSelectTimeline, onSelectArchive, onSelectTrash, onSelectMetrics, onCreateProject, onOpenSearch, onOpenAccount, onOpenWhatsNew, onOpenTeamAdmin, onOpenDepartmentAccess, onOpenWorkCalendar, onOpenOutlookBridge, onOpenDriveStorage, onOpenBackup, onOpenAsanaImport, onOpenQuickCreateAdmin, onOpenProjectProperties, onLogout }) {
   // v85: ANTES de tocar el DOM se guarda dónde estaba el scroll de cada contenedor (se restaura al final de esta función).
   const scrollSnapshot = captureSidebarScroll(container);
   container.classList.toggle("is-collapsed", !!isCollapsed);
@@ -311,6 +311,7 @@ export function renderSidebar(container, { projects, currentProjectId, isMyTasks
       items.push({ label: "Importar desde Asana", icon: "📥", onClick: onOpenAsanaImport });
       items.push({ label: "Conexión con Outlook", icon: "📧", onClick: onOpenOutlookBridge });
       items.push({ label: "Archivos en Google Drive", icon: "☁️", onClick: onOpenDriveStorage }); // v68
+      items.push({ label: "Copias de seguridad", icon: "🛟", onClick: onOpenBackup }); // v108
     }
     // Métricas (v54): admin Y Revisor — el único permiso que distingue a
     // Revisor de Miembro, así que va en su propia comprobación en vez de

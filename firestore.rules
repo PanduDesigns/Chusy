@@ -252,6 +252,12 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // ---- v108: estado de la copia de seguridad semanal en Drive (apartado 3.42 del README): cuándo fue la última, cada
+    // cuántos días toca, cuántas se guardan y quién la está haciendo ahora. Solo administradores (es quien la lanza).
+    match /meta/backup {
+      allow read, write: if isAdmin();
+    }
+
     // ---- Calendario laboral (v78, apartado 3.15 del README): festivos y
     // ausencias del equipo en un único documento. Lectura para cualquier cuenta
     // activa; escritura solo admin y solo con esta forma: las cuatro claves
@@ -506,7 +512,8 @@ service cloud.firestore {
     // cada una la crea quien la sube, y solo él o un admin la modifica o la borra.
     match /cadParts/{partId} {
       allow read: if isActiveUser();
-      allow create: if isActiveUser() && request.resource.data.createdBy == request.auth.uid;
+      // v108: un admin también puede crearla a nombre de otro (restaurar una copia de seguridad)
+      allow create: if isActiveUser() && (request.resource.data.createdBy == request.auth.uid || isAdmin());
       allow update, delete: if isActiveUser() && (resource.data.createdBy == request.auth.uid || isAdmin());
     }
 
@@ -516,7 +523,7 @@ service cloud.firestore {
     match /cadNotes/{noteId} {
       allow read: if isActiveUser();
       allow create: if isActiveUser()
-        && request.resource.data.authorId == request.auth.uid
+        && (request.resource.data.authorId == request.auth.uid || isAdmin()) // v108: un admin la recrea al restaurar una copia
         && request.resource.data.fileKey is string && request.resource.data.fileKey.size() > 0
         && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
         && request.resource.data.point is list && request.resource.data.point.size() == 3;
@@ -563,7 +570,7 @@ service cloud.firestore {
     match /trash/{trashId} {
       allow read: if isActiveUser() && (resource.data.deletedBy == request.auth.uid || isAdmin());
       allow create: if isActiveUser() &&
-        request.resource.data.deletedBy == request.auth.uid &&
+        (request.resource.data.deletedBy == request.auth.uid || isAdmin()) && // v108: un admin la recrea al restaurar una copia
         request.resource.data.kind in ["task", "project"];
       allow delete: if isActiveUser() && (resource.data.deletedBy == request.auth.uid || isAdmin());
       // v82: una copia de la Papelera no se edita nunca... salvo que un ADMIN la ponga al día con la migración

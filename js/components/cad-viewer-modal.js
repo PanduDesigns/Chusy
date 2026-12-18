@@ -122,6 +122,10 @@ export function openCadViewerModal(options = {}) {
   const readingStore = "readingStorage" in deps ? deps.readingStorage : (() => { try { return window.localStorage; } catch (e) { return null; } })();
   const coarserOf = (a, b) => (CAD_TESSELLATION_LADDER.indexOf(b) > CAD_TESSELLATION_LADDER.indexOf(a) ? b : a); // el más grueso de los dos
   const buildOptions = deps.buildOptions || {};
+  // v108: las vistas (cubo, botones, atajos) llegan con una transición suave de la cámara (ms). Con un motor de pruebas inyectado no hay animación (salvo que `deps.viewAnimMs` lo pida)
+  // y con «reducir movimiento» en el sistema tampoco.
+  const viewAnimMs = "viewAnimMs" in deps ? Math.max(0, Number(deps.viewAnimMs) || 0) : (deps.loadEngine ? 0 : 280);
+  const prefersReducedMotion = () => { try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; } };
   const startConversion = deps.startConversion || startStepConversion;
   const launch = deps.launch || launchStepUrl;
   const copyCommand = deps.copyCommand || copyConvertStepCommand;
@@ -466,7 +470,7 @@ export function openCadViewerModal(options = {}) {
   // v106 · mover solo una pieza o subconjunto, ventana de la lista y cubo arrastrable
   const manualMoves = new Map(); // id del nodo → { node, offset: [dx, dy, dz] }: lo que se ha separado a mano (se suma al explosionado general)
   let moveOn = false, moveAxisMode = "out", moveGizmo = null, moveDrag = null;
-  let bomWin = null, cubeDrag = null;
+  let bomWin = null, cubeDrag = null, viewAnim = null;
 
   const setHint = (text) => { hintEl.textContent = text; };
   const setMessage = (node) => {
@@ -949,7 +953,7 @@ export function openCadViewerModal(options = {}) {
     requestRender();
   }
 
-  function applyView(name) {
+  function applyView(name, { animate = false } = {}) {
     if (!model) return;
     const b = model.bounds;
     let dir;
@@ -970,10 +974,48 @@ export function openCadViewerModal(options = {}) {
     camera.far = dist * 40 + b.radius * 8;
     if (camera.isOrthographicCamera) fitOrtho(b.radius, camera.aspect); // v101: en ortográfica el «encuadre» es el tamaño de la vista, no la distancia
     camera.updateProjectionMatrix();
-    controls.target.set(...b.center);
-    camera.position.set(b.center[0] + dir[0] * dist, b.center[1] + dir[1] * dist, b.center[2] + dir[2] * dist);
+    const { THREE } = engine;
+    const toTarget = new THREE.Vector3(...b.center);
+    const toPos = new THREE.Vector3(b.center[0] + dir[0] * dist, b.center[1] + dir[1] * dist, b.center[2] + dir[2] * dist);
+    if (animate && viewAnimMs > 0 && !prefersReducedMotion()) { animateCameraTo(toPos, toTarget, viewAnimMs); return; }
+    cancelViewAnim();
+    controls.target.copy(toTarget);
+    camera.position.copy(toPos);
     controls.update();
     requestRender();
+  }
+
+  function cancelViewAnim() { viewAnim = null; }
+  /** v108 · Lleva la cámara a la nueva vista girando alrededor del punto al que mira (slerp de la dirección, con aceleración y frenada suaves). Tocar el 3D la corta. */
+  function animateCameraTo(toPos, toTarget, ms) {
+    const { THREE } = engine;
+    const fromTarget = controls.target.clone();
+    const fromOff = camera.position.clone().sub(fromTarget), toOff = toPos.clone().sub(toTarget);
+    const r0 = fromOff.length() || 1, r1 = toOff.length() || 1;
+    const d0 = fromOff.clone().normalize(), d1 = toOff.clone().normalize();
+    const full = new THREE.Quaternion().setFromUnitVectors(d0, d1);
+    const ident = new THREE.Quaternion();
+    const clock = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+    const t0 = clock();
+    const anim = {};
+    viewAnim = anim;
+    const step = () => {
+      if (viewAnim !== anim || closed || !camera || !controls) return;
+      const t = Math.min(1, (clock() - t0) / ms);
+      if (t >= 1) {
+        viewAnim = null;
+        controls.target.copy(toTarget); camera.position.copy(toPos);
+      } else {
+        const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; // ease in-out
+        const dir = d0.clone().applyQuaternion(ident.clone().slerp(full, e));
+        controls.target.copy(fromTarget).lerp(toTarget, e);
+        camera.position.copy(controls.target).addScaledVector(dir, r0 + (r1 - r0) * e);
+      }
+      controls.update();
+      requestRender();
+      if (viewAnim === anim) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   /** El «arriba» de la cámara (OrbitControls lo fija al crearse: para cambiarlo se rehacen, conservando el punto al que se mira). */
@@ -1559,7 +1601,7 @@ export function openCadViewerModal(options = {}) {
     if (touch && mode === "none" && model) {
       const empty = !pick(ev);
       const now = Date.now();
-      if (empty && lastTap && now - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) <= 40) { lastTap = null; applyView("fit"); return; }
+      if (empty && lastTap && now - lastTap.t <= DOUBLE_TAP_MS && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) <= 40) { lastTap = null; applyView("fit", { animate: true }); return; }
       lastTap = empty ? { t: now, x: ev.clientX, y: ev.clientY } : null;
     }
     onCanvasClick(ev);
@@ -1630,6 +1672,8 @@ export function openCadViewerModal(options = {}) {
     c.addEventListener("pointercancel", onPointerCancel);
     stage.addEventListener("pointerdown", onSectionDown, true); // en captura: la bolita del corte se agarra antes que el giro de la cámara
     stage.addEventListener("pointerdown", onMoveDown, true); // v106: igual con las flechas de «↔ Separar»
+    stage.addEventListener("pointerdown", cancelViewAnim, true); // v108: tocar el 3D corta la transición de la vista
+    stage.addEventListener("wheel", cancelViewAnim, { capture: true, passive: true });
     c.addEventListener("contextmenu", (e) => e.preventDefault()); // la pulsación larga del dedo no abre el menú del navegador
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => resize());
@@ -2059,9 +2103,9 @@ export function openCadViewerModal(options = {}) {
   function runAction(action) {
     if (!model) return;
     const clickIf = (name) => { const b = q(name); if (b && !b.hidden) click_(b); };
-    if (action.startsWith("view:")) { applyView(action.slice(5)); return; }
+    if (action.startsWith("view:")) { applyView(action.slice(5), { animate: true }); return; }
     switch (action) {
-      case "fit": applyView("fit"); break;
+      case "fit": applyView("fit", { animate: true }); break;
       case "projection": q("projection").click(); break;
       case "edges": case "wireframe": { const t = toolbar.querySelector(`[data-toggle="${action}"]`); if (t) t.click(); break; }
       case "section": q("section-toggle").click(); break;
@@ -2152,6 +2196,7 @@ export function openCadViewerModal(options = {}) {
   /** Gira la cámara alrededor del punto al que mira (arrastrar el cubo): igual que arrastrar sobre el 3D. */
   function orbitByPixels(dx, dy) {
     if (!model || !controls || !camera) return;
+    cancelViewAnim();
     const { THREE } = engine;
     const k = 0.02; // rad/px: arrastrar el ancho del cubo (~64 px) lo gira algo más de 70º
     const off = camera.position.clone().sub(controls.target);
@@ -2165,7 +2210,7 @@ export function openCadViewerModal(options = {}) {
   function cubeArrow(side) {
     if (!model || !camera) return;
     const ax = cameraAxes();
-    applyView(adjacentFaceDirection(ax.right, ax.up, side));
+    applyView(adjacentFaceDirection(ax.right, ax.up, side), { animate: true });
   }
   /** ↺ ↻: gira la vista 90º alrededor de la línea de mirada (la cámara se queda donde está y cambia su «arriba»). */
   function rollView(way) {
@@ -2205,7 +2250,7 @@ export function openCadViewerModal(options = {}) {
     window.removeEventListener("pointermove", onCubeMove);
     window.removeEventListener("pointerup", onCubeUp);
     window.removeEventListener("pointercancel", onCubeUp);
-    if (!d.moved && d.dir) applyView(dirOf(d.dir)); // un toque sin arrastrar: va a esa cara, arista o esquina
+    if (!d.moved && d.dir) applyView(dirOf(d.dir), { animate: true }); // un toque sin arrastrar: va a esa cara, arista o esquina
   }
   cubeScene.addEventListener("pointerdown", onCubeDown);
   cubeScene.addEventListener("pointerover", (ev) => { const c = ev.target.closest && ev.target.closest("[data-cube-key]"); setCubeHot(c && !cubeDrag ? c.dataset.cubeKey : null); });
@@ -2215,15 +2260,15 @@ export function openCadViewerModal(options = {}) {
     if (ev.detail > 0) return;
     const cell = ev.target.closest && ev.target.closest("[data-cube-dir]");
     const face = ev.target.closest && ev.target.closest("[data-cube-view]");
-    if (cell) applyView(dirOf(cell.dataset.cubeDir)); else if (face) applyView(face.dataset.cubeView);
+    if (cell) applyView(dirOf(cell.dataset.cubeDir), { animate: true }); else if (face) applyView(face.dataset.cubeView, { animate: true });
   });
   cubeScene.addEventListener("keydown", (ev) => {
     const face = ev.target.closest && ev.target.closest("[data-cube-view]");
-    if (face && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); ev.stopPropagation(); applyView(face.dataset.cubeView); }
+    if (face && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); ev.stopPropagation(); applyView(face.dataset.cubeView, { animate: true }); }
   });
   cubeBox.querySelectorAll("[data-cube-arrow]").forEach((b) => b.addEventListener("click", () => cubeArrow(b.dataset.cubeArrow)));
   cubeBox.querySelectorAll("[data-cube-roll]").forEach((b) => b.addEventListener("click", () => rollView(b.dataset.cubeRoll)));
-  cubeBox.querySelector("[data-cube-home]").addEventListener("click", () => applyView("iso"));
+  cubeBox.querySelector("[data-cube-home]").addEventListener("click", () => applyView("iso", { animate: true }));
 
   // --- v101 · Ratón 3D (SpaceMouse) ---------------------------------------------------------------------------------------------------
   const mouseBtn = q("spacemouse"), mouseCfgBtn = q("spacemouse-config"), mousePanel = q("mouse3d");
@@ -2882,6 +2927,9 @@ export function openCadViewerModal(options = {}) {
     }
     stage.removeEventListener("pointerdown", onSectionDown, true);
     stage.removeEventListener("pointerdown", onMoveDown, true);
+    stage.removeEventListener("pointerdown", cancelViewAnim, true);
+    stage.removeEventListener("wheel", cancelViewAnim, true);
+    cancelViewAnim();
     onSectionUp();
     onMoveUp(); closeMove(); manualMoves.clear();
     onCubeUp(); window.removeEventListener("pointermove", onCubeMove);
@@ -2989,7 +3037,7 @@ export function openCadViewerModal(options = {}) {
   root.addEventListener("mousedown", (e) => { if (e.target === root) close(); });
   document.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("resize", resize);
-  toolbar.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => applyView(b.dataset.view)));
+  toolbar.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => applyView(b.dataset.view, { animate: true })));
   toolbar.querySelectorAll("[data-toggle]").forEach((b) => b.addEventListener("click", () => { toggles[b.dataset.toggle] = !toggles[b.dataset.toggle]; applyToggles(); }));
   toolbar.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
   q("clear").addEventListener("click", clearMeasurements);

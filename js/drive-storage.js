@@ -982,6 +982,53 @@ export function createDriveStorage({
   }
 
   // -------------------------------------------------------------------------
+  // v108 · Copias de seguridad (backup-engine.js): lo que el motor de copias necesita de Drive. Todo con el permiso `drive.file`:
+  // Chusy ve y copia lo que ha creado él (los adjuntos, las carpetas de la copia y sus JSON).
+  // -------------------------------------------------------------------------
+
+  /** Lo que hay (sin papelera) dentro de una carpeta: `{ files, complete }`. */
+  function listInFolder(folderId, { signal } = {}) {
+    return listDriveFiles({ q: `${driveQueryString(folderId)} in parents and trashed = false`, fields: "id,name,size,mimeType,appProperties,createdTime", signal });
+  }
+
+  /** Copia un archivo DENTRO de Drive (sin bajarlo) a otra carpeta. Devuelve el id de la copia. */
+  async function copyInto(srcId, { parentId, name, appProperties } = {}) {
+    await getToken();
+    const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(srcId)}/copy?fields=id`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...(name ? { name: sanitizeFileName(name) } : {}), parents: [parentId], ...(appProperties ? { appProperties } : {}) }),
+    });
+    if (!res.ok) throw await driveHttpError(res);
+    const data = parseJson(await res.text());
+    if (!data || !data.id) throw new DriveError("bad_copy_response", "Google Drive no devolvió el identificador de la copia.");
+    return data.id;
+  }
+
+  /** «ok» · «trashed» (en la papelera de Drive) · «missing» (ya no existe o Chusy no lo ve). */
+  async function fileState(driveId) {
+    await getToken();
+    const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(driveId)}?fields=${encodeURIComponent("id,trashed")}`);
+    if (res.status === 404) return "missing";
+    if (!res.ok) throw await driveHttpError(res);
+    const data = parseJson(await res.text()) || {};
+    return data.trashed ? "trashed" : "ok";
+  }
+
+  async function readText(driveId, { signal } = {}) {
+    const blob = await downloadBlob({ driveId }, { type: "application/json", signal });
+    return blob.text();
+  }
+
+  /** Un JSON de la copia, con el rol «backup» (las mallas y la limpieza de Drive lo ignoran). */
+  async function uploadText(text, { name, folderPath, appProps = null, signal } = {}) {
+    const r = await uploadFile(new Blob([text], { type: "application/json" }), { name, role: "backup", folderPath, appProps, signal });
+    return { driveId: r.driveId };
+  }
+
+  const backup = { ensureFolderPath, uploadText, listInFolder, copyInto, readText, fileState, trash: (ids) => trashFiles(ids) };
+
+  // -------------------------------------------------------------------------
   // «Probar conexión» (panel de administración)
   // -------------------------------------------------------------------------
 
@@ -1115,6 +1162,7 @@ export function createDriveStorage({
     trashFiles,
     copyFile,
     copyAttachments,
+    backup,
     selfTest,
   };
 }

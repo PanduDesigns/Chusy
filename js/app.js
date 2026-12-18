@@ -82,6 +82,7 @@ import { openWorkCalendarModal } from "./components/work-calendar-modal.js"; // 
 import { subscribeToWorkCalendar, getWorkCalendar, resetWorkCalendar } from "./data/work-calendar.js";
 import { openOutlookBridgeModal } from "./components/outlook-bridge-modal.js";
 import { openDriveStorageModal } from "./components/drive-storage-modal.js";
+import { openBackupModal } from "./components/backup-modal.js";
 import { startOutlookListener, stopOutlookListener } from "./outlook-listener.js";
 import { openAsanaImportModal } from "./components/asana-import-modal.js";
 import { openQuickCreateAdminModal } from "./components/quick-create-admin-modal.js";
@@ -377,6 +378,24 @@ let unsubWorkCalendar = null; // v78: meta/workCalendar (festivos y ausencias) �
 let unsubDriveConfig = null; // v68: meta/driveStorage → drive-service.js (no repinta nada: el modal de tarea lo lee al abrirse)
 let hasRestoredLocation = false; // solo se restaura la sección al arrancar una vez por sesión — ver restoreLastLocation()
 let hasAnnouncedNews = false; // v67: se avisa de las novedades como mucho una vez por sesión — ver announceNews()
+// v108: la copia de seguridad semanal en Drive la lanza el primer administrador que entra cuando toca (ver backup-service.js)
+function scheduleAutoBackup() {
+  setTimeout(async () => {
+    try {
+      const { whenDriveConfigReady } = await import("./drive-service.js");
+      await whenDriveConfigReady(15000);
+      const { getBackupService } = await import("./backup-service.js");
+      const service = await getBackupService();
+      let announced = false;
+      const r = await service.runIfDue({
+        uid: currentUser.uid, name: currentUser.name || currentUser.email || "",
+        onProgress: (p) => { if (!announced && p.stage !== "start") { announced = true; showToast("Copia de seguridad semanal en marcha (puedes seguir trabajando)…"); } },
+      });
+      if (r.ok) showToast("Copia de seguridad semanal hecha ✓", "success");
+      else if (!r.skipped && r.error) showToast(`La copia de seguridad semanal ha fallado: ${r.error}`, "error");
+    } catch (e) { console.error("copia automática:", e); }
+  }, 90 * 1000);
+}
 let hasPurgedTrash = false; // v67: un admin purga lo caducado de la papelera como mucho una vez por sesión
 let hasSeededExclusiveProjects = false; // mismo criterio (v55): el sembrado de secciones exclusivas se intenta como mucho una vez por sesión — ver ensureExclusiveProjectsSeeded()
 let hasMigratedCodes = false; // v82: la migración de IDs XXXYY → YYXXX se intenta como mucho una vez por sesión (y solo un admin) — ver migrateLegacyCodesToYYXXX()
@@ -653,6 +672,7 @@ function handleProjectsList(allProjects) {
   if (!hasPurgedTrash && currentUser.role === "admin") {
     hasPurgedTrash = true;
     purgeExpiredTrash().catch((e) => console.error("purgeExpiredTrash:", e));
+    scheduleAutoBackup();
   }
   if (shouldLeaveOpenProject(allProjects, prevActiveIds)) {
     // El proyecto que se tenía abierto ya no está disponible: se archivó o se eliminó mientras se
@@ -1052,6 +1072,7 @@ function renderSidebarOnly() {
     onOpenWorkCalendar: () => openWorkCalendarModal({ currentUser, teamMembers }), // v78: todas las cuentas (solo un admin edita)
     onOpenOutlookBridge: () => openOutlookBridgeModal({ currentUser }),
     onOpenDriveStorage: () => openDriveStorageModal({ currentUser }),
+    onOpenBackup: () => openBackupModal({ currentUser }), // v108
     onOpenAsanaImport: () => openAsanaImportModal({ teamMembers, currentUser }),
     onOpenQuickCreateAdmin: () => openQuickCreateAdminModal({ currentUser, quickCreateEnabled, teamMembers }),
     onOpenProjectProperties: (project) => openProjectProperties(project),

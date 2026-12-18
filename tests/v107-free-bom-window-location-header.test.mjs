@@ -142,9 +142,10 @@ if (THREE && occt) {
 // ================================================================ 3) entrega
 {
   const pkg = JSON.parse(read("package.json"));
-  eq("package.json: versión 107.0.0", pkg.version, "107.0.0");
+  check("package.json: versión 107 o posterior", parseInt(pkg.version, 10) >= 107, pkg.version);
   const html = read("index.html");
-  check("index.html: los 15 <link> con ?v=107 y ninguno con otra versión", (html.match(/\?v=107"/g) || []).length === 15 && !/\.css\?v=(?!107)\d+/.test(html));
+  const vs = [...html.matchAll(/\?v=(\d+)"/g)].map((m) => Number(m[1]));
+  check("index.html: los 15 <link> con ?v= de la misma versión (≥ 107)", vs.length === 15 && new Set(vs).size === 1 && vs[0] >= 107, vs);
   const wn = read("js/whats-new.js");
   const sect = wn.slice(wn.indexOf("id: 107,"), wn.indexOf("id: 106,"));
   check("Novedades: entrada id 107 (la más reciente) con la ventana suelta y Abrir Ubicación", /id: 107,/.test(wn) && wn.indexOf("id: 107,") < wn.indexOf("id: 106,") && /suelta/.test(sect) && /Abrir Ubicación/.test(sect));

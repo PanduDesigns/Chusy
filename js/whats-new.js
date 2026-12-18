@@ -25,6 +25,16 @@ import { toDate } from "./utils.js";
 
 export const RELEASES = [
   {
+    id: 108,
+    date: "2026-12-17",
+    title: "Copia de seguridad semanal en Drive y transición suave del cubo",
+    items: [
+      "Nueva copia de seguridad automática y restaurable en Google Drive (menú del administrador → «Copias de seguridad»): guarda la base de datos entera (proyectos, tareas con sus comentarios, etiquetas, piezas y notas del visor, papelera y ajustes) y una copia de todos los archivos adjuntos. La lanza sola, cada 7 días, el primer administrador que abre Chusy; también se puede hacer a mano. Se conservan las últimas 12.",
+      "Restaurar desde una copia: eliges qué recuperar (o un solo proyecto), «solo lo que falta» o «volver a como estaba», y los archivos cuyo original se haya borrado se recuperan de la copia.",
+      "El cubo de vistas, los botones de vista y los atajos mueven ahora la cámara con una transición suave en lugar de saltar (se corta si tocas el 3D y se respeta «reducir movimiento» del sistema).",
+    ],
+  },
+  {
     id: 107,
     date: "2026-12-16",
     title: "Lista de materiales como ventana suelta y «Abrir Ubicación» en la cabecera",

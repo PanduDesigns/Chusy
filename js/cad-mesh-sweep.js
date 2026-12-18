@@ -22,7 +22,7 @@ export const MESH_DUPLICATE_MIN_AGE_MS = 60 * 60 * 1000;
 export const MESH_FAILURE_RETRY_MS = 7 * 24 * 60 * 60 * 1000;
 export const MESH_FAILED_KEY = "chusy_mesh_failed";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
-const IGNORED_ROLES = new Set(["thumb", "test", "folder"]);
+const IGNORED_ROLES = new Set(["thumb", "test", "folder", "backup"]); // v108: las copias de seguridad (JSON y copias de archivos) no son STEP que haya que mallar
 
 const roleOf = (f) => (f && f.appProperties && f.appProperties.role) || "file";
 const srcOf = (f) => (f && f.appProperties && f.appProperties.src) || "";
